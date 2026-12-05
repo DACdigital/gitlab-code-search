@@ -52,6 +52,20 @@ func (f *fakeAPI) GetBranch(_ context.Context, id int, branch string) (*gitlab.B
 	return b, nil
 }
 
+func (f *fakeAPI) GetProject(_ context.Context, id int) (*gitlab.Project, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	for _, p := range f.projects {
+		if p.ID == id {
+			return &p, nil
+		}
+	}
+	return nil, gitlab.ErrNotFound
+}
+
 // fakeFetcher serves file trees keyed by clone URL and counts fetches.
 type fakeFetcher struct {
 	mu      sync.Mutex
