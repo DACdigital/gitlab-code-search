@@ -1,7 +1,7 @@
 # Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
-.PHONY: check check-ci check-fast test-checks hooks build build-go build-web test lint fmt up down logs ps e2e clean
+.PHONY: check check-ci check-fast test-checks hooks build build-go build-web test test-web lint fmt up down logs ps e2e clean
 
 GO_IMAGE    := golang:1.27.4-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
@@ -51,10 +51,13 @@ build-web:
 	@$(NODE) landing/build.mjs
 	@$(NODE) web/build.mjs
 
-## Unit tests.
-test:
+## Unit tests (Go, then the web app's component tests).
+test: test-web
 	@mkdir -p .cache
 	$(GO) test ./...
+
+test-web:
+	@$(NODE) web/test.mjs
 
 ## Static checks: gofmt, go vet, compose file, Caddyfile.
 lint:

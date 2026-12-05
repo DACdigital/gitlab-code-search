@@ -33,3 +33,14 @@ go:
     - go vet ./...
     - go test ./...
     - for s in indexer api mcp; do go build -trimpath -o bin/$s ./$s; done
+
+# Web app job (GIT-14): component tests and the production build, as `make test-web build-web`.
+web:
+  stage: check
+  tags: [docker]
+  image: node:24.23.0-alpine3.25   # same pinned version as NODE_IMAGE in the Makefile
+  script:
+    - cd web
+    - npm ci --no-audit --no-fund
+    - npm test
+    - npm run build
