@@ -44,7 +44,7 @@ Status of every ADR below: **accepted** (2026-12-05, GIT-6).
 | MCP server | `mcp/` | Go | `search_code`, `get_file` over streamable HTTP at `/mcp` (and stdio) | GIT-13 |
 | indexer / sync | `indexer/` | Go + Zoekt `gitindex` library | Enumerates all GitLab projects, clones, builds Zoekt shards; full resync + hook queue | GIT-9, GIT-10 |
 | Zoekt webserver | `deploy/docker/zoekt.Dockerfile` | `zoekt-webserver` (built from the Go module) | Serves search over the shards (read-only) | GIT-9 |
-| shared Go code | `internal/` | Go | `config`, `httpx`; later `gitlab` (REST client), `authz` (readable-project set), `search` (Zoekt query + filtering) | per package, see below |
+| shared Go code | `internal/` | Go | `config`, `httpx`, `gitlab` (REST client, GIT-9; extended by GIT-11/12), `authz` (readable-project set), `search` (Zoekt query + filtering) | per package, see below |
 
 **There is no `zoekt-indexserver`.** Upstream `zoekt-indexserver` mirrors repos with its own
 config and knows nothing about GitLab visibility, project IDs or our hooks. Our `indexer` takes its
@@ -145,15 +145,41 @@ leaves the API or MCP server.
 ## ADR-6 Indexing and how hooks reach the indexer
 
 - **Full resync** (GIT-9): on startup, every `INDEXER_RESYNC_INTERVAL`, and on demand
-  (`POST /admin/resync` on the internal port, or `docker compose exec indexer indexer resync`).
-  It lists **all** projects with `GITLAB_INDEXER_TOKEN` (admin, `read_api` + `read_repository`,
-  keyset pagination). It indexes the default branch, reindexes when the SHA changes, and deletes
-  shards of deleted or archived projects.
-- **Shard metadata:** Zoekt repo `ID` = project ID, `Name` = `path_with_namespace`, and
-  `RawConfig` holds `project_id`, `visibility`, `repository_access_level`, `default_branch`,
-  `web_url`, `archived`. The commit SHA is the branch version. The API uses it to build links
-  (`<web_url>/-/blob/<sha>/<path>#L<n>`) and filters. **Metadata is never used for permission
-  decisions**; those always come from GitLab per user (ADR-5).
+  (`POST /admin/resync[?wait=true]` on the internal port, or `docker compose exec indexer service resync`;
+  the CLI calls that endpoint and prints the summary). One resync runs at a time; requests that
+  arrive during a run are coalesced into the next one.
+  - It lists **all** projects with `GITLAB_INDEXER_TOKEN` (admin, `read_api` + `read_repository`,
+    keyset pagination by id). If any page fails, the run stops and **nothing is deleted**.
+  - Not indexed (and their shards removed): archived, marked for deletion (GitLab CE deletes with
+    a delay), empty, no default branch, `repository_access_level=disabled`.
+  - For every other project it reads the default branch SHA (`GET /projects/:id/repository/branches/:b`)
+    and compares SHA, metadata and build options with the shard on disk (Zoekt `IndexState`).
+    Equal → skip. Otherwise → reindex.
+  - **Fetch:** depth-1, single-branch `go-git` clone **into memory** over HTTP on
+    `GITLAB_INTERNAL_URL/<path_with_namespace>.git`, token as basic auth (`oauth2:<token>`, a
+    header). No clone is kept on disk and no `git` binary is needed.
+  - **Build:** Zoekt `index.Builder` (same module version as `zoekt-webserver`, enforced by
+    `scripts/checks/zoekt_version.py`). Files over `INDEXER_MAX_FILE_SIZE` are not read and are
+    kept as name-only entries; binary files are skipped by Zoekt; symlinks and submodules are
+    skipped; no ctags. Zoekt detects each file's language (`lang:` filter).
+  - **Removal:** shards whose repo ID is no longer wanted are deleted after the run; after a
+    rename or transfer the shard under the old name is deleted once the new one is written.
+    A failed project keeps its old shards. Unreadable shard files are deleted.
+  - **Ops endpoints** (internal port only, not routed): `GET /healthz` (liveness), `GET /status`
+    (last run summary, counters, whether the token is admin), `GET /metrics` (Prometheus text,
+    `gcs_indexer_*`).
+  - **No token:** without `GITLAB_INDEXER_TOKEN` the indexer still starts (so the dev stack and
+    the route smoke test run), logs an error and reports `resync_enabled: false` in `/status` and
+    `gcs_indexer_resync_enabled 0`; `/admin/resync` answers `503`. Invalid values still fail fast.
+  - End-to-end check against the local GitLab: `tools/verify-indexer.sh`.
+- **Shard metadata (contract with GIT-12, owner GIT-9):** Zoekt repo `ID` = project ID, `Name` =
+  `path_with_namespace`, `Branches` = `[{Name: default_branch, Version: <commit SHA>}]`, and
+  `RawConfig` holds `project_id`, `path_with_namespace`, `visibility`, `repository_access_level`,
+  `default_branch`, `web_url`, `archived` (always `0`). `URL` = `web_url`;
+  `FileURLTemplate` / `CommitURLTemplate` / `LineFragmentTemplate` render
+  `<web_url>/-/blob/<sha>/<path>#L<n>` and `<web_url>/-/commit/<sha>` (Zoekt fills `RepoURLs` and
+  `LineFragments` in search results). **Metadata is never used for permission decisions**; those
+  always come from GitLab per user (ADR-5).
 - **Hooks** (GIT-10): GitLab → `POST ${PUBLIC_URL}/hooks/gitlab` → proxy → `indexer:8081/hooks/gitlab`.
   - Register it as a **system hook** (push, tag push, repository update, project
     create/destroy/rename/transfer/update). Per-project push webhooks to the same URL are the
@@ -195,7 +221,7 @@ leaves the API or MCP server.
 | `LOG_LEVEL` | all Go services | `info` | `debug`, `info`, `warn`, `error` |
 | `HTTP_BIND` | proxy (compose port) | `127.0.0.1` | Host address the proxy binds to |
 | `HTTP_PORT` | proxy (compose port) | `8080` | Host port of the proxy |
-| `GITLAB_INDEXER_TOKEN` | indexer | — (secret) | Admin token, `read_api` + `read_repository` |
+| `GITLAB_INDEXER_TOKEN` | indexer | — (secret) | Admin token, `read_api` + `read_repository`; unset = resync disabled (ADR-6) |
 | `GITLAB_HOOK_SECRET` | indexer | — (secret) | Expected `X-Gitlab-Token` of system hooks and webhooks |
 | `INDEXER_RESYNC_INTERVAL` | indexer | `1h` | Full resync period (Go duration) |
 | `INDEXER_CONCURRENCY` | indexer | `2` | Parallel clone and index jobs |
@@ -212,7 +238,7 @@ leaves the API or MCP server.
 | `SEARCH_MAX_MATCHES` | api, mcp | `500` | Maximum matches returned per query |
 | `MCP_TRANSPORT` | mcp | `http` | `http` (streamable HTTP at `/mcp`) or `stdio` |
 | `LISTEN_ADDR` *(internal)* | each Go service | `:8080` api, `:8081` indexer, `:8082` mcp | Set by compose and Helm |
-| `INDEX_DIR` *(internal)* | indexer | `/data/index` | Shards in `$INDEX_DIR/shards`, clones in `$INDEX_DIR/repos` |
+| `INDEX_DIR` *(internal)* | indexer | `/data/index` | Shards in `$INDEX_DIR/shards` (persistent volume; clones stay in memory) |
 | `SESSION_STORE_PATH` *(internal)* | api | `/data/sessions/sessions.db` | Session database file |
 | `GITLAB_TOKEN` *(stdio only)* | mcp | — (secret) | The user's own token in `MCP_TRANSPORT=stdio` mode |
 
