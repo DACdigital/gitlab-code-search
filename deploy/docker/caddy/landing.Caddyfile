@@ -1,0 +1,13 @@
+# Landing page image (GIT-15 build, GIT-16 image): serves landing/dist at /.
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	encode gzip
+	root * /srv
+	try_files {path} {path}/ /index.html
+	file_server
+	header -Server
+}

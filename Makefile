@@ -1,7 +1,7 @@
 # Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
-.PHONY: check check-ci check-fast test-checks hooks build build-go build-web test test-web lint fmt up down logs ps e2e clean
+.PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes test test-web lint fmt up down logs ps e2e clean
 
 GO_IMAGE    := golang:1.27.4-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
@@ -17,6 +17,8 @@ NODE  ?= $(if $(shell command -v node 2>/dev/null),node,$(DOCKER_RUN) $(NODE_IMA
 
 ENV_FILE := $(if $(wildcard .env),.env,.env.example)
 COMPOSE  := docker compose --env-file $(ENV_FILE) -f deploy/compose/docker-compose.yml
+# Image names/tags (docs/deploy.md): $IMAGE_REGISTRY/<service>:$IMAGE_TAG, from the env file;
+# an environment variable wins, e.g. `IMAGE_TAG=1.0.0 make images`.
 
 ## Every harness check plus the fixture self-test. Must be green before every push, MR and QA review.
 check:
@@ -51,6 +53,16 @@ build-web:
 	@$(NODE) landing/build.mjs
 	@$(NODE) web/build.mjs
 
+## Build every production image (GIT-16): zoekt-webserver, indexer, api, mcp, web, landing, proxy.
+## Tags: $IMAGE_REGISTRY/<service>:$IMAGE_TAG (defaults gitlab-code-search/<service>:dev).
+images:
+	$(COMPOSE) build
+	@$(MAKE) --no-print-directory image-sizes
+
+image-sizes:
+	@for i in $$($(COMPOSE) config --images | sort -u); do \
+	  docker image ls --format '{{.Repository}}:{{.Tag}}  {{.Size}}' "$$i"; done
+
 ## Unit tests (Go, then the web app's component tests).
 test: test-web
 	@mkdir -p .cache
@@ -59,21 +71,23 @@ test: test-web
 test-web:
 	@$(NODE) web/test.mjs
 
-## Static checks: gofmt, go vet, compose file, Caddyfile.
+## Static checks: gofmt, go vet, compose file, Caddyfiles.
 lint:
 	@mkdir -p .cache
 	@out="$$($(GOFMT) -l indexer api mcp internal)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi; echo "gofmt: ok"
 	$(GO) vet ./...
 	@$(COMPOSE) config -q && echo "compose config: ok"
-	@docker run --rm -v "$(CURDIR)/deploy/compose/Caddyfile":/etc/caddy/Caddyfile:ro $(CADDY_IMAGE) \
-	  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+	@for f in deploy/compose/Caddyfile deploy/docker/caddy/*.Caddyfile; do \
+	  docker run --rm -v "$(CURDIR)/$$f":/etc/caddy/Caddyfile:ro $(CADDY_IMAGE) \
+	    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+	    && echo "caddy validate $$f: ok" || { echo "caddy validate $$f: FAILED"; exit 1; }; done
 
 ## Format Go code in place.
 fmt:
 	$(GOFMT) -w indexer api mcp internal
 
-## Start the dev stack (proxy on HTTP_BIND:HTTP_PORT, default 127.0.0.1:8080).
-up: build-web
+## Build the images and start the stack (proxy on HTTP_BIND:HTTP_PORT, default 127.0.0.1:8080).
+up:
 	$(COMPOSE) up -d --build --wait
 
 down:

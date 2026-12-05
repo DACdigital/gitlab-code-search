@@ -1,0 +1,22 @@
+# Web app image (GIT-14 build, GIT-16 image): serves web/dist under /app (Vite base /app/).
+# The prefix is not stripped by the proxy, so this container can also be reached on its own.
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	encode gzip
+	redir /app /app/ 308
+	handle_path /app/* {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+	handle {
+		respond 404
+	}
+	header -Server
+}

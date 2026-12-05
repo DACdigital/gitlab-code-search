@@ -11,3 +11,4 @@ content   fast  English only; no external CDN/tracker URLs in web and landing so
 watchdog  fast  Installed GitLab watchdog matches tools/gitlab-watchdog.sh on develop (GIT-22)
 config_vars fast  .env.example is the one list of config names; compose and Go use only declared vars; secrets empty (GIT-6)
 zoekt_version fast  go.mod and zoekt.Dockerfile pin the same Zoekt version (GIT-9, ADR-1)
+dockerfiles fast  Dockerfiles: base images pinned by digest, numeric non-root USER, no baked-in secrets; compose names every built image (GIT-16)
