@@ -1,7 +1,8 @@
 # Deploying with Docker Compose (GIT-16)
 
 Owner: GIT-16 (images, `deploy/compose/`). Architecture and config names: [architecture.md](architecture.md)
-(ADR-4 routing, ADR-7 variables). Helm: GIT-17 reuses these images.
+(ADR-4 routing, ADR-7 variables). Kubernetes: the Helm chart in
+[deploy/helm/gitlab-code-search](../deploy/helm/gitlab-code-search/README.md) (GIT-17) deploys the same images.
 
 ## Images
 

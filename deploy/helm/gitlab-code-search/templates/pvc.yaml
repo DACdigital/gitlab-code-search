@@ -1,0 +1,23 @@
+{{- range $c, $p := dict "index" .Values.indexer.persistence "sessions" .Values.api.persistence }}
+{{- if and $p.enabled (not $p.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "gcs.fullname" $ }}-{{ $c }}
+  labels:
+    {{- include "gcs.labels" $ | nindent 4 }}
+  annotations:
+    # Keep the data when the release is uninstalled; delete the PVC by hand if you mean it.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml $p.accessModes | nindent 4 }}
+  {{- with $p.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}
+{{- end }}

@@ -1,7 +1,7 @@
 # Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
-.PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes test test-web lint fmt up down logs ps e2e clean
+.PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes helm-check test test-web lint fmt up down logs ps e2e clean
 
 GO_IMAGE    := golang:1.27.4-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
@@ -62,6 +62,11 @@ images:
 image-sizes:
 	@for i in $$($(COMPOSE) config --images | sort -u); do \
 	  docker image ls --format '{{.Repository}}:{{.Tag}}  {{.Size}}' "$$i"; done
+
+## Helm chart (GIT-17): helm lint --strict, helm template, kubeconform -strict, caddy validate, required values.
+## No cluster needed; helm/kubeconform run in pinned images if not installed.
+helm-check:
+	@bash tools/verify-helm.sh
 
 ## Unit tests (Go, then the web app's component tests).
 test: test-web

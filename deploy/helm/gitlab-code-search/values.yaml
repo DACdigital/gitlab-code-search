@@ -1,0 +1,258 @@
+# Helm values for gitlab-code-search (GIT-17).
+# Components, routing and variable names are the same as the compose stack: ADR-4 (routing) and
+# ADR-7 (config names) in docs/architecture.md, images in docs/deploy.md. Every key that ends up in
+# a container's environment notes its variable name in brackets, e.g. [PUBLIC_URL].
+#
+# Required: publicUrl, gitlab.url, and the secrets (secrets.* or secrets.existingSecret).
+# Never commit real secret values to a values file in git. Pass them with --set-file / -f from a
+# file outside the repo, or point secrets.existingSecret at a Secret created out of band.
+
+# -- Override the chart name in resource names.
+nameOverride: ""
+# -- Override the full resource name prefix (default: <release>-<chart>, or <release> if it contains the chart name).
+fullnameOverride: ""
+
+# -- External base URL of this product, as users and GitLab reach it. The OAuth redirect URI
+# is <publicUrl>/app/api/auth/callback. [PUBLIC_URL] (required)
+publicUrl: ""
+
+gitlab:
+  # -- Browser-facing GitLab base URL. Must be GitLab's external_url (same host), or sign-in ends
+  # on the GitLab dashboard (knowledge/pitfalls/oauth-gitlab-host.md). [GITLAB_URL] (required)
+  url: ""
+  # -- Server-to-server GitLab base URL as pods reach it; empty = gitlab.url. [GITLAB_INTERNAL_URL]
+  internalUrl: ""
+
+# -- debug | info | warn | error. [LOG_LEVEL]
+logLevel: info
+
+# Secrets. Either set the values here (the chart creates a Secret) or set existingSecret to the
+# name of a Secret you manage; then the values below are ignored and `keys` names its keys.
+# Each container gets only the keys it needs: the indexer token never reaches api or mcp.
+secrets:
+  # -- Name of an existing Secret. Empty = the chart creates <fullname>-secrets from the values below.
+  existingSecret: ""
+  # -- GitLab OAuth application ID (Admin > Applications, redirect URI <publicUrl>/app/api/auth/callback). [OAUTH_CLIENT_ID] (required)
+  oauthClientId: ""
+  # -- GitLab OAuth application secret. [OAUTH_CLIENT_SECRET] (required)
+  oauthClientSecret: ""
+  # -- 32+ random bytes, base64 (`openssl rand -base64 32`). [SESSION_SECRET] (required)
+  sessionSecret: ""
+  # -- Admin token with read_api + read_repository. Empty = indexer starts, resync disabled. [GITLAB_INDEXER_TOKEN]
+  gitlabIndexerToken: ""
+  # -- Expected X-Gitlab-Token of system hooks and webhooks. [GITLAB_HOOK_SECRET]
+  gitlabHookSecret: ""
+  # -- Key names inside the Secret (change them to match an existing Secret).
+  keys:
+    oauthClientId: OAUTH_CLIENT_ID
+    oauthClientSecret: OAUTH_CLIENT_SECRET
+    sessionSecret: SESSION_SECRET
+    gitlabIndexerToken: GITLAB_INDEXER_TOKEN
+    gitlabHookSecret: GITLAB_HOOK_SECRET
+
+# Images: <registry>/<component repository>:<tag>, the names `make images` builds
+# (IMAGE_REGISTRY / IMAGE_TAG in docs/deploy.md). Push them to a registry the cluster can pull from.
+image:
+  # -- Image name prefix. [IMAGE_REGISTRY]
+  registry: gitlab-code-search
+  # -- Tag for every component. Empty = Chart.appVersion. [IMAGE_TAG]
+  tag: ""
+  pullPolicy: IfNotPresent
+# -- Image pull secrets for a private registry, e.g. [{name: regcred}].
+imagePullSecrets: []
+
+serviceAccount:
+  # -- Create a ServiceAccount. No component talks to the Kubernetes API; its token is never mounted.
+  create: true
+  # -- Name to use; empty = fullname.
+  name: ""
+  annotations: {}
+
+# -- Pod security context of every pod (the images run as uid/gid 10001).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Security context of every container: read-only root filesystem, no capabilities.
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: [ALL]
+
+# -- Size of the in-memory /tmp of every container (compose: tmpfs /tmp:size=64m).
+tmpSizeLimit: 64Mi
+
+# -- Extra labels and annotations on every pod.
+podLabels: {}
+podAnnotations: {}
+
+# Probes. Every Go service answers GET /healthz on its own port; the static sites answer their root.
+probes:
+  # -- Readiness probe timings (all components).
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- Liveness probe timings (all components).
+  liveness:
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 5
+  # -- Startup probe timings (all components): up to periodSeconds * failureThreshold to start.
+  startup:
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+
+# --- Components -------------------------------------------------------------------------------
+# Each component: replicas, resources, nodeSelector, tolerations, affinity.
+
+# Reverse proxy (Caddy): the routing of deploy/compose/Caddyfile (ADR-4) plus its security
+# headers, gzip and unbuffered MCP streaming. The Ingress sends everything to it.
+proxy:
+  # -- false = no proxy; the Ingress routes each path to its Service itself (see ingress.*).
+  enabled: true
+  repository: proxy
+  replicas: 1
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Landing page at /.
+landing:
+  repository: landing
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Web app at /app.
+web:
+  repository: web
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Sign-in and search API at /app/api/*. Sessions live in a bbolt file on a PVC, which allows
+# exactly one writer: the API always runs as one replica with the Recreate strategy.
+api:
+  repository: api
+  # -- GitLab OAuth scopes. [OAUTH_SCOPES]
+  oauthScopes: openid profile read_api
+  # -- Session lifetime (Go duration). [SESSION_TTL]
+  sessionTtl: 8h
+  # -- Secure flag on the session cookie; set true when publicUrl is https. [COOKIE_SECURE]
+  cookieSecure: false
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: "1", memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  persistence:
+    # -- false = sessions on an emptyDir (every restart signs everybody out).
+    enabled: true
+    # -- Use an existing PVC instead of creating one.
+    existingClaim: ""
+    # -- Storage class; empty = cluster default.
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    size: 1Gi
+
+# MCP server at /mcp (stateless; scale freely).
+mcp:
+  repository: mcp
+  replicas: 1
+  # -- http (streamable HTTP at /mcp). stdio makes no sense in a cluster. [MCP_TRANSPORT]
+  transport: http
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: "1", memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Shared by api and mcp.
+search:
+  # -- Per-user readable-project cache. [PERMISSION_CACHE_TTL]
+  permissionCacheTtl: 60s
+  # -- Per-search timeout. [SEARCH_TIMEOUT]
+  timeout: 10s
+  # -- Matches per search. [SEARCH_MAX_MATCHES]
+  maxMatches: 500
+
+# Indexer (writes Zoekt shards, receives /hooks/gitlab) and zoekt-webserver (reads them) run as
+# two containers of one pod that share the index PVC, so a ReadWriteOnce volume works. One
+# replica, Recreate strategy: two writers on one index would corrupt it.
+indexer:
+  repository: indexer
+  # -- Full resync period (Go duration). [INDEXER_RESYNC_INTERVAL]
+  resyncInterval: 1h
+  # -- Parallel clone/index jobs. [INDEXER_CONCURRENCY]
+  concurrency: 2
+  # -- Files larger than this many bytes are skipped. [INDEXER_MAX_FILE_SIZE]
+  maxFileSize: 2097152
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "2", memory: 2Gi}
+  # Scheduling of the shared indexer + zoekt-webserver pod.
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  persistence:
+    # -- false = index on an emptyDir (every restart costs a full resync).
+    enabled: true
+    # -- Use an existing PVC instead of creating one.
+    existingClaim: ""
+    # -- Storage class; empty = cluster default.
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    # -- Shards are roughly 3x the size of the indexed source text.
+    size: 20Gi
+
+zoekt:
+  repository: zoekt-webserver
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "2", memory: 2Gi}
+
+# Ingress: the single public origin. With proxy.enabled it sends every path to the proxy; without
+# it, it routes /app/api, /mcp, /hooks/gitlab, /app and / to their Services (ADR-4) and you add
+# headers/streaming settings for your controller through ingress.annotations.
+ingress:
+  enabled: true
+  # -- IngressClass name; empty = cluster default.
+  className: ""
+  # -- e.g. {nginx.ingress.kubernetes.io/proxy-body-size: 1m}. For MCP streaming without the
+  # proxy on ingress-nginx add nginx.ingress.kubernetes.io/proxy-buffering: "off".
+  annotations: {}
+  # -- Host name; empty = every host. Should be the host of publicUrl.
+  host: ""
+  # -- TLS, e.g. [{secretName: gcs-tls, hosts: [search.example.com]}]. Set api.cookieSecure too.
+  tls: []
+
+# -- Restrict traffic between pods: only the proxy (or the ingress controller namespace) may reach
+# the routed ports, and only api/mcp may reach zoekt-webserver. Needs a CNI that enforces NetworkPolicy.
+networkPolicy:
+  enabled: false
+  # -- Namespace selector of the ingress controller (who may reach the proxy / routed services).
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx

@@ -1,0 +1,20 @@
+# Proxy mode with NetworkPolicy, no persistence, no Ingress. Used by `make helm-check`. Dummy values only.
+publicUrl: http://localhost:8080
+gitlab:
+  url: http://gitlab.example.com
+secrets:
+  oauthClientId: dummy-client-id
+  oauthClientSecret: dummy-client-secret
+  sessionSecret: dummy-session-secret
+  gitlabIndexerToken: dummy-indexer-token
+  gitlabHookSecret: dummy-hook-secret
+api:
+  persistence:
+    enabled: false
+indexer:
+  persistence:
+    enabled: false
+ingress:
+  enabled: false
+networkPolicy:
+  enabled: true

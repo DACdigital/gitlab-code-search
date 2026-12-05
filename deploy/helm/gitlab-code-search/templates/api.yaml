@@ -1,0 +1,58 @@
+{{- /* Sign-in and search API (/app/api/*) on :8080. One replica: bbolt sessions allow one writer. */ -}}
+{{- $c := .Values.api }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gcs.fullname" . }}-api
+  labels:
+    {{- include "gcs.componentLabels" (list . "api") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list . "api") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "gcs.podMeta" (list . "api") | nindent 6 }}
+    spec:
+      {{- include "gcs.podSpecCommon" (list . $c) | nindent 6 }}
+      containers:
+        - name: api
+          {{- include "gcs.containerCommon" (list . $c) | nindent 10 }}
+          env:
+            - {name: LISTEN_ADDR, value: ":8080"}
+            - {name: SESSION_STORE_PATH, value: /data/sessions/sessions.db}
+            {{- include "gcs.configEnv" (list . "LOG_LEVEL" "PUBLIC_URL" "GITLAB_URL" "GITLAB_INTERNAL_URL" "ZOEKT_URL" "OAUTH_SCOPES" "SESSION_TTL" "COOKIE_SECURE" "PERMISSION_CACHE_TTL" "SEARCH_TIMEOUT" "SEARCH_MAX_MATCHES") | nindent 12 }}
+            {{- include "gcs.secretEnv" (list . "OAUTH_CLIENT_ID" "oauthClientId" false) | nindent 12 }}
+            {{- include "gcs.secretEnv" (list . "OAUTH_CLIENT_SECRET" "oauthClientSecret" false) | nindent 12 }}
+            {{- include "gcs.secretEnv" (list . "SESSION_SECRET" "sessionSecret" false) | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          {{- include "gcs.probes" (list . "/healthz" "http") | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: sessions, mountPath: /data/sessions}
+      volumes:
+        {{- include "gcs.tmpVolume" . | nindent 8 }}
+        - name: sessions
+          {{- if $c.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $c.persistence.existingClaim | default (printf "%s-sessions" (include "gcs.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gcs.fullname" . }}-api
+  labels:
+    {{- include "gcs.componentLabels" (list . "api") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gcs.selectorLabels" (list . "api") | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http, protocol: TCP}

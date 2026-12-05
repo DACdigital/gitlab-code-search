@@ -1,0 +1,62 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ingressFrom := list (dict "namespaceSelector" .Values.networkPolicy.ingressNamespaceSelector) }}
+{{- $proxyFrom := list (dict "podSelector" (dict "matchLabels" (include "gcs.selectorLabels" (list . "proxy") | fromYaml))) }}
+{{- /* Who may reach the routed components: the proxy, or the ingress controller without it. */ -}}
+{{- $routedFrom := ternary $proxyFrom $ingressFrom .Values.proxy.enabled }}
+{{- $rules := list }}
+{{- if .Values.proxy.enabled }}
+{{- $rules = append $rules (list "proxy" $ingressFrom (list 8080)) }}
+{{- end }}
+{{- $rules = append $rules (list "landing" $routedFrom (list 8080)) }}
+{{- $rules = append $rules (list "web" $routedFrom (list 8080)) }}
+{{- $rules = append $rules (list "api" $routedFrom (list 8080)) }}
+{{- $rules = append $rules (list "mcp" $routedFrom (list 8082)) }}
+{{- /* search pod: indexer hooks from the routed side, zoekt only from api and mcp. */ -}}
+{{- range $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gcs.fullname" $ }}-{{ index . 0 }}
+  labels:
+    {{- include "gcs.componentLabels" (list $ (index . 0)) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list $ (index . 0)) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml (index . 1) | nindent 8 }}
+      ports:
+        {{- range index . 2 }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gcs.fullname" . }}-search
+  labels:
+    {{- include "gcs.componentLabels" (list . "search") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list . "search") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml $routedFrom | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8081}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "gcs.selectorLabels" (list . "api") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "gcs.selectorLabels" (list . "mcp") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 6070}
+{{- end }}
