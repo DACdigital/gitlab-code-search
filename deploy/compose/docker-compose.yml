@@ -1,0 +1,150 @@
+# Production stack (GIT-16; skeleton GIT-6). Run from the repo root:
+#   make images   build every image (names and tags: docs/deploy.md)
+#   make up       start the stack and wait for every healthcheck; make down stops it
+# or directly: docker compose --env-file .env -f deploy/compose/docker-compose.yml up -d --wait
+# All configuration comes from the environment / .env (ADR-7, names in .env.example). Each service
+# gets only the variables it needs: the indexer's admin token never reaches api or mcp.
+name: gitlab-code-search
+
+# Every container: non-root (set in the image), read-only root filesystem, no capabilities,
+# no privilege escalation, tmpfs /tmp, bounded logs, restart unless stopped.
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m"]
+  networks: [internal]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 10s
+
+services:
+  proxy:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/proxy.Dockerfile, args: {VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/proxy:${IMAGE_TAG:-dev}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
+    depends_on:
+      landing: {condition: service_healthy}
+      web: {condition: service_healthy}
+      api: {condition: service_healthy}
+      mcp: {condition: service_healthy}
+      indexer: {condition: service_healthy}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+  landing:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/static.Dockerfile, args: {SITE: landing, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/landing:${IMAGE_TAG:-dev}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+  web:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/static.Dockerfile, args: {SITE: web, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/web:${IMAGE_TAG:-dev}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/app/"]
+
+  zoekt-webserver:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/zoekt.Dockerfile, args: {VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/zoekt-webserver:${IMAGE_TAG:-dev}
+    volumes:
+      - index:/data/index:ro
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:6070/healthz"]
+
+  indexer:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: indexer, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/indexer:${IMAGE_TAG:-dev}
+    environment:
+      LISTEN_ADDR: ":8081"
+      INDEX_DIR: /data/index
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      GITLAB_URL: ${GITLAB_URL:-}
+      GITLAB_INTERNAL_URL: ${GITLAB_INTERNAL_URL:-}
+      GITLAB_INDEXER_TOKEN: ${GITLAB_INDEXER_TOKEN:-}
+      GITLAB_HOOK_SECRET: ${GITLAB_HOOK_SECRET:-}
+      INDEXER_RESYNC_INTERVAL: ${INDEXER_RESYNC_INTERVAL:-1h}
+      INDEXER_CONCURRENCY: ${INDEXER_CONCURRENCY:-2}
+      INDEXER_MAX_FILE_SIZE: ${INDEXER_MAX_FILE_SIZE:-2097152}
+    volumes:
+      - index:/data/index
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+
+  api:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: api, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/api:${IMAGE_TAG:-dev}
+    depends_on:
+      zoekt-webserver: {condition: service_healthy}
+    environment:
+      LISTEN_ADDR: ":8080"
+      SESSION_STORE_PATH: /data/sessions/sessions.db
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      GITLAB_URL: ${GITLAB_URL:-}
+      GITLAB_INTERNAL_URL: ${GITLAB_INTERNAL_URL:-}
+      ZOEKT_URL: ${ZOEKT_URL:-http://zoekt-webserver:6070}
+      OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID:-}
+      OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:-}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-openid profile read_api}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SESSION_TTL: ${SESSION_TTL:-8h}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PERMISSION_CACHE_TTL: ${PERMISSION_CACHE_TTL:-60s}
+      SEARCH_TIMEOUT: ${SEARCH_TIMEOUT:-10s}
+      SEARCH_MAX_MATCHES: ${SEARCH_MAX_MATCHES:-500}
+    volumes:
+      - sessions:/data/sessions
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
+  mcp:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: mcp, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/mcp:${IMAGE_TAG:-dev}
+    depends_on:
+      zoekt-webserver: {condition: service_healthy}
+    environment:
+      LISTEN_ADDR: ":8082"
+      MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      GITLAB_URL: ${GITLAB_URL:-}
+      GITLAB_INTERNAL_URL: ${GITLAB_INTERNAL_URL:-}
+      ZOEKT_URL: ${ZOEKT_URL:-http://zoekt-webserver:6070}
+      PERMISSION_CACHE_TTL: ${PERMISSION_CACHE_TTL:-60s}
+      SEARCH_TIMEOUT: ${SEARCH_TIMEOUT:-10s}
+      SEARCH_MAX_MATCHES: ${SEARCH_MAX_MATCHES:-500}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/healthz"]
+
+volumes:
+  # Persistent Zoekt shards (written by indexer, read by zoekt-webserver). Losing it only costs a resync.
+  index: {}
+  # Server-side sessions (bbolt). Losing it signs everybody out.
+  sessions: {}
+
+networks:
+  internal: {}

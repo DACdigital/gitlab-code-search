@@ -1,0 +1,72 @@
+# CI gate (GIT-24): `make check` on every merge request and on develop/master.
+# Runner: Docker executor on this VM (tag `docker`); see knowledge/procedures/ci-runner.md.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "master"
+
+stages: [check]
+
+make-check:
+  stage: check
+  tags: [docker]
+  image:
+    name: zricethezav/gitleaks:v8.30.1   # same pinned version as scripts/checks/secrets.sh
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"          # the secret scan reads the full history
+  before_script:
+    - apk add --no-cache bash make python3 git >/dev/null
+  script:
+    - make check
+
+# Go job (GIT-6, ADR-8): same commands as `make lint test build-go`, run natively in the Go image.
+go:
+  stage: check
+  tags: [docker]
+  image: golang:1.27.4-alpine3.24   # same pinned version as GO_IMAGE in the Makefile
+  variables:
+    CGO_ENABLED: "0"
+    GOFLAGS: -buildvcs=false
+  script:
+    - test -z "$(gofmt -l indexer api mcp internal)" || { gofmt -l indexer api mcp internal; echo "run make fmt"; exit 1; }
+    - go vet ./...
+    - go test ./...
+    - for s in indexer api mcp; do go build -trimpath -o bin/$s ./$s; done
+
+# Web app job (GIT-14): component tests and the production build, as `make test-web build-web`.
+web:
+  stage: check
+  tags: [docker]
+  image: node:24.23.0-alpine3.25   # same pinned version as NODE_IMAGE in the Makefile
+  script:
+    - cd web
+    - npm ci --no-audit --no-fund
+    - npm test
+    - npm run build
+
+# Helm chart (GIT-17): lint, render and caddy-validate every ci/*-values.yaml (tools/verify-helm.sh),
+# then kubeconform the rendered manifests. No cluster is involved.
+helm:
+  stage: check
+  tags: [docker]
+  image:
+    name: alpine/helm:3.19.0@sha256:aef9b56f64e866207d9591d0abd8f6d767b36aadd12edf68f8a719716d9d29c9  # = HELM_IMAGE in tools/verify-helm.sh
+    entrypoint: [""]
+  before_script:
+    - apk add --no-cache bash caddy >/dev/null
+  script:
+    - bash tools/verify-helm.sh
+  artifacts:
+    paths: [.cache/helm/]
+    expire_in: 1 week
+
+kubeconform:
+  stage: check
+  tags: [docker]
+  needs: [helm]
+  image:
+    name: ghcr.io/yannh/kubeconform:v0.7.0-alpine@sha256:8f0eeaaa96ba27ba1500b0e4b1c215acc358d159c62a7ecae58d7a03403287b0  # = KUBECONFORM_IMAGE in tools/verify-helm.sh
+    entrypoint: [""]
+  script:
+    - /kubeconform -strict -summary -kubernetes-version 1.31.0 .cache/helm/*.yaml

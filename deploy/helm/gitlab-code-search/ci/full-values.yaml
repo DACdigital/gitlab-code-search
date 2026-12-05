@@ -1,0 +1,32 @@
+# Every optional feature on: existing Secret, direct Ingress routing (no proxy), TLS, NetworkPolicy,
+# existing PVCs, private registry. Used by `make helm-check`. Dummy values only, no secrets.
+publicUrl: https://search.example.com/
+gitlab:
+  url: https://gitlab.example.com
+  internalUrl: http://gitlab.gitlab.svc.cluster.local
+secrets:
+  existingSecret: gcs-credentials
+image:
+  registry: registry.example.com/gcs
+  tag: "1.0.0"
+imagePullSecrets: [{name: regcred}]
+proxy:
+  enabled: false
+mcp:
+  replicas: 2
+api:
+  cookieSecure: true
+  persistence:
+    existingClaim: gcs-sessions
+indexer:
+  persistence:
+    storageClass: fast-ssd
+    size: 50Gi
+ingress:
+  className: nginx
+  host: search.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  tls: [{secretName: gcs-tls, hosts: [search.example.com]}]
+networkPolicy:
+  enabled: true

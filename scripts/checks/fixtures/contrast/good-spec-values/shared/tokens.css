@@ -1,0 +1,91 @@
+/* Values from the GIT-7 spec §10.2 (fixture only; the real file is shared/tokens.css). */
+:root {
+  color-scheme: light dark;
+  --color-bg: #ffffff;
+  --color-bg-subtle: #f6f8fa;
+  --color-bg-inset: #eef1f4;
+  --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-border: #d0d7de;
+  --color-border-strong: #818b98;
+  --color-fg: #1f2328;
+  --color-fg-muted: #57606a;
+  --color-accent: #5b3cc4;
+  --color-accent-hover: #4a2fa8;
+  --color-accent-subtle: #f1edfc;
+  --color-on-accent: #ffffff;
+  --focus-ring-color: #5b3cc4;
+  --color-match: #fff3b0;
+  --color-match-fg: #1f2328;
+  --color-match-border: #8a6500;
+  --color-match-line-bg: #fff8db;
+  --color-success: #1a7f37;
+  --color-success-bg: #dafbe1;
+  --color-danger: #cf222e;
+  --color-danger-bg: #ffebe9;
+  --color-warning: #9a6700;
+  --color-warning-bg: #fff8c5;
+  --color-info-bg: #f1edfc;
+  --color-overlay: rgb(13 17 23 / 0.5);
+  --space-4: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  --color-bg: #0d1117;
+  --color-bg-subtle: #161b22;
+  --color-bg-inset: #010409;
+  --color-surface: #161b22;
+  --color-surface-raised: #1c2128;
+  --color-border: #30363d;
+  --color-border-strong: #6e7681;
+  --color-fg: #e6edf3;
+  --color-fg-muted: #9198a1;
+  --color-accent: #a78bfa;
+  --color-accent-hover: #c4b5fd;
+  --color-accent-subtle: #2a2145;
+  --color-on-accent: #0d1117;
+  --focus-ring-color: #a78bfa;
+  --color-match: #5c4a00;
+  --color-match-fg: #fff6d6;
+  --color-match-border: #e0b000;
+  --color-match-line-bg: #1f1a0b;
+  --color-success: #3fb950;
+  --color-success-bg: #122117;
+  --color-danger: #f85149;
+  --color-danger-bg: #2d1214;
+  --color-warning: #d29922;
+  --color-warning-bg: #2b2111;
+  --color-info-bg: #2a2145;
+  --color-overlay: rgb(1 4 9 / 0.7);
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #0d1117;
+  --color-bg-subtle: #161b22;
+  --color-bg-inset: #010409;
+  --color-surface: #161b22;
+  --color-surface-raised: #1c2128;
+  --color-border: #30363d;
+  --color-border-strong: #6e7681;
+  --color-fg: #e6edf3;
+  --color-fg-muted: #9198a1;
+  --color-accent: #a78bfa;
+  --color-accent-hover: #c4b5fd;
+  --color-accent-subtle: #2a2145;
+  --color-on-accent: #0d1117;
+  --focus-ring-color: #a78bfa;
+  --color-match: #5c4a00;
+  --color-match-fg: #fff6d6;
+  --color-match-border: #e0b000;
+  --color-match-line-bg: #1f1a0b;
+  --color-success: #3fb950;
+  --color-success-bg: #122117;
+  --color-danger: #f85149;
+  --color-danger-bg: #2d1214;
+  --color-warning: #d29922;
+  --color-warning-bg: #2b2111;
+  --color-info-bg: #2a2145;
+  --color-overlay: rgb(1 4 9 / 0.7);
+}

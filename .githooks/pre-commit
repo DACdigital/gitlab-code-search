@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# pre-commit (GIT-24): fast harness checks + secret scan of the staged changes.
+# Installed by scripts/install-hooks.sh. Bypassing it (--no-verify) is not allowed.
+set -uo pipefail
+root="$(git rev-parse --show-toplevel)"
+fail=0
+bash "$root/scripts/checks/secrets.sh" --mode staged || fail=1
+bash "$root/scripts/check.sh" --fast >/tmp/pre-commit-$$.log 2>&1 || { cat /tmp/pre-commit-$$.log; fail=1; }
+rm -f /tmp/pre-commit-$$.log
+if [ $fail -ne 0 ]; then echo "pre-commit: blocked. Fix the problems above, then commit again."; exit 1; fi

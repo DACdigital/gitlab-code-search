@@ -1,0 +1,17 @@
+# Build context for deploy/docker/*.Dockerfile (GIT-16). Keep it small and secret-free:
+# nothing local (.env, caches, build output, node_modules) may end up in an image layer.
+.git
+.env
+.env.*
+!.env.example
+**/*.token
+**/*.pem
+**/*.key
+.cache
+bin
+**/node_modules
+**/dist
+e2e/report
+landing/screenshots/out
+deploy/helm
+scripts/checks/fixtures

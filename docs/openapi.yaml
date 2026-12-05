@@ -1,0 +1,281 @@
+openapi: 3.1.0
+# Owner: GIT-12 (search API contract, see knowledge/decisions/shared-artifacts.md).
+# Sign-in routes are GIT-11's (docs/auth.md); they are listed here only for completeness.
+# The x-* numbers below are checked against the code by TestOpenAPIMatchesLimits
+# (internal/search/search_test.go).
+info:
+  title: GitLab Code Search API
+  version: 1.0.0
+  description: |
+    Permission-aware code search over every repository of one GitLab CE instance.
+
+    **Permissions (ADR-5 in docs/architecture.md).** Every request runs as the signed-in GitLab
+    user. Results are limited to projects the user may read code in: Reporter or higher
+    membership (direct or inherited), or a public or internal project whose repository is
+    enabled for everyone who can see it. Guests on private projects get no code. The readable
+    set is asked from GitLab with the user's own token and cached per token for
+    `PERMISSION_CACHE_TTL` (default 60 s). Filtering happens on the server before anything is
+    returned. If GitLab cannot be asked the API answers 503 (fail closed); if GitLab rejects
+    the token (revoked, expired, blocked user) the session ends with 401.
+
+    **Not found vs. forbidden.** A project the user may not read behaves exactly like a project
+    that does not exist: no search results and `404` from `/file`.
+
+    **Indexed content.** Search covers the default branch of every non-archived, non-empty
+    project. Files larger than `INDEXER_MAX_FILE_SIZE` and binary files are not searchable.
+servers:
+  - url: /
+security:
+  - session: []
+  - bearer: []
+paths:
+  /app/api/search:
+    get:
+      operationId: search
+      summary: Search code
+      description: |
+        Literal (default) or RE2 regular expression search, case-insensitive by default.
+        Filters combine with AND; several values of one filter combine with OR.
+        Results are files ordered by relevance; each file lists its matching lines.
+        One search finds at most `SEARCH_MAX_MATCHES` matches (default 500) and runs at most
+        `SEARCH_TIMEOUT` (default 10 s); when a limit stops it early, `stats.truncated` is true.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search text, or an RE2 pattern when `regex=true`.
+          schema: {type: string, minLength: 1, maxLength: 1000}
+          x-max-query-length: 1000
+        - name: regex
+          in: query
+          description: Treat `q` and `path` as RE2 regular expressions (no backreferences or lookaround).
+          schema: {type: boolean, default: false}
+        - name: case
+          in: query
+          description: Case-sensitive matching of `q` and `path`.
+          schema: {type: boolean, default: false}
+        - name: repo
+          in: query
+          description: Project path with namespace, e.g. `acme/public-gamma`; exact, case-insensitive. Repeatable (OR).
+          schema: {type: array, items: {type: string}, maxItems: 20}
+          x-max-filter-values: 20
+          explode: true
+        - name: lang
+          in: query
+          description: Language name or alias as detected by Zoekt/linguist, e.g. `go`, `python`, `TypeScript`. Repeatable (OR).
+          schema: {type: array, items: {type: string}, maxItems: 20}
+          explode: true
+        - name: path
+          in: query
+          description: File path filter. Substring of the path, or an RE2 pattern when `regex=true`. Repeatable (OR).
+          schema: {type: array, items: {type: string}, maxItems: 20}
+          explode: true
+        - name: page
+          in: query
+          description: 1-based page. `page * per_page` must not exceed `SEARCH_MAX_MATCHES`.
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: per_page
+          in: query
+          description: Files per page.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          x-default-per-page: 20
+          x-max-per-page: 100
+      responses:
+        '200':
+          description: One page of results (possibly empty).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SearchResponse'}
+              example:
+                page: 1
+                per_page: 20
+                has_more: false
+                stats: {files: 1, matches: 1, duration_ms: 3, truncated: false}
+                results:
+                  - project_id: 13
+                    repo: acme/private-alpha
+                    path: go/main.go
+                    branch: master
+                    commit: 50539cab4e1f0f4d8a2f0d7b2e8c1a6f3b9d0e21
+                    language: Go
+                    url: http://gitlab.example.com/acme/private-alpha/-/blob/50539cab4e1f0f4d8a2f0d7b2e8c1a6f3b9d0e21/go/main.go
+                    match_count: 1
+                    matches:
+                      - line: 3
+                        url: http://gitlab.example.com/acme/private-alpha/-/blob/50539cab4e1f0f4d8a2f0d7b2e8c1a6f3b9d0e21/go/main.go#L3
+                        snippet: // MARKER_PRIVATE_ALPHA_GO
+                        ranges: [{start: 3, end: 26}]
+        '400':
+          description: Invalid request, e.g. missing `q`, invalid regex, unknown language, page out of range.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {error: 'invalid regex in q: missing closing ): `a(`'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /app/api/file:
+    get:
+      operationId: getFile
+      summary: Read one file
+      description: |
+        Returns a file the user may read. The project must be in the user's readable set, and
+        the content is fetched from GitLab with the user's token, so GitLab checks it again.
+        At most 1 MiB of content is returned (`truncated` tells). Binary files (a NUL byte in
+        the first 8 KiB, or invalid UTF-8) are reported with `binary: true` and no content.
+      x-max-file-bytes: 1048576
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: Numeric project ID or path with namespace.
+          schema: {type: string}
+        - name: path
+          in: query
+          required: true
+          description: File path in the repository, relative, without `.` or `..` segments.
+          schema: {type: string, maxLength: 4096}
+        - name: ref
+          in: query
+          description: Branch, tag or commit SHA. Default the project's default branch.
+          schema: {type: string}
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/File'}
+        '400':
+          description: Missing or malformed parameter.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '404':
+          description: The project, ref or file does not exist, or the user may not read it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {error: not found}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /app/api/me:
+    get:
+      operationId: me
+      summary: The signed-in user (GIT-11, docs/auth.md)
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  username: {type: string}
+                  name: {type: string}
+                  avatar_url: {type: string}
+                  web_url: {type: string}
+                  is_admin: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: gcs_session
+      description: Session cookie set by the GitLab sign-in (`GET /app/api/auth/login`, docs/auth.md).
+    bearer:
+      type: http
+      scheme: bearer
+      description: |
+        A GitLab token of the user (personal access token with `read_api`, or an OAuth access
+        token), for scripts and tests. Accepted by `/app/api/search` and `/app/api/file`.
+        The same permission rules apply.
+  responses:
+    Unauthenticated:
+      description: No session, an expired session, or a token GitLab rejects. The session cookie is cleared.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: unauthenticated}
+    Unavailable:
+      description: GitLab or the search index could not be reached. Nothing is returned (fail closed).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string, description: Human-readable message; for 400 it says what is wrong.}
+    SearchResponse:
+      type: object
+      required: [page, per_page, has_more, stats, results]
+      properties:
+        page: {type: integer}
+        per_page: {type: integer}
+        has_more: {type: boolean, description: A next page exists and can be requested.}
+        stats:
+          type: object
+          required: [files, matches, duration_ms, truncated]
+          properties:
+            files: {type: integer, description: Readable files with matches found (capped by the limits).}
+            matches: {type: integer, description: Matches found (capped by the limits).}
+            duration_ms: {type: integer}
+            truncated: {type: boolean, description: A limit or the timeout stopped the search; more results may exist.}
+        results:
+          type: array
+          items: {$ref: '#/components/schemas/FileResult'}
+    FileResult:
+      type: object
+      required: [project_id, repo, path, branch, commit, url, match_count, matches]
+      properties:
+        project_id: {type: integer, description: GitLab project ID.}
+        repo: {type: string, description: Project path with namespace.}
+        path: {type: string, description: File path in the repository.}
+        branch: {type: string, description: Indexed branch (the default branch).}
+        commit: {type: string, description: Indexed commit SHA.}
+        language: {type: string}
+        url: {type: string, description: 'GitLab URL of the file at the indexed commit: <gitlab>/<repo>/-/blob/<commit>/<path>.'}
+        match_count: {type: integer, description: Matching lines in this file.}
+        matches:
+          type: array
+          maxItems: 20
+          x-max-lines-per-file: 20
+          description: The first 20 matching lines.
+          items: {$ref: '#/components/schemas/LineMatch'}
+    LineMatch:
+      type: object
+      required: [line, url, snippet, ranges]
+      properties:
+        line: {type: integer, description: 1-based line number.}
+        url: {type: string, description: 'GitLab URL of the line: <file url>#L<line>.'}
+        snippet:
+          type: string
+          description: The matching line without its line break. Lines over 300 characters are cut to a 300-character window that starts up to 60 characters before the first match.
+          x-max-snippet-chars: 300
+        snippet_truncated: {type: boolean, description: The snippet is a window of a longer line.}
+        ranges:
+          type: array
+          description: Matched parts of `snippet` as half-open [start, end) offsets in UTF-16 code units, i.e. JavaScript string indices (`snippet.slice(start, end)`).
+          items:
+            type: object
+            required: [start, end]
+            properties:
+              start: {type: integer}
+              end: {type: integer}
+    File:
+      type: object
+      required: [project_id, repo, path, ref, url, size, truncated, binary, content]
+      properties:
+        project_id: {type: integer}
+        repo: {type: string}
+        path: {type: string}
+        ref: {type: string, description: The requested ref, or the default branch.}
+        language: {type: string}
+        url: {type: string, description: 'GitLab URL: <gitlab>/<repo>/-/blob/<ref>/<path>.'}
+        size: {type: integer, description: Bytes of content returned.}
+        truncated: {type: boolean, description: The file is longer than 1 MiB and was cut.}
+        binary: {type: boolean, description: Binary file; content is empty.}
+        content: {type: string}

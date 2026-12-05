@@ -1,0 +1,73 @@
+{{- include "gcs.validate" . -}}
+# Non-secret configuration (ADR-7 names, .env.example). Containers pick only the keys they need.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "gcs.configName" . }}
+  labels:
+    {{- include "gcs.labels" . | nindent 4 }}
+data:
+  LOG_LEVEL: {{ .Values.logLevel | quote }}
+  PUBLIC_URL: {{ .Values.publicUrl | trimSuffix "/" | quote }}
+  GITLAB_URL: {{ .Values.gitlab.url | trimSuffix "/" | quote }}
+  GITLAB_INTERNAL_URL: {{ .Values.gitlab.internalUrl | trimSuffix "/" | quote }}
+  ZOEKT_URL: {{ printf "http://%s-zoekt:6070" (include "gcs.fullname" .) | quote }}
+  OAUTH_SCOPES: {{ .Values.api.oauthScopes | quote }}
+  SESSION_TTL: {{ .Values.api.sessionTtl | quote }}
+  COOKIE_SECURE: {{ .Values.api.cookieSecure | toString | quote }}
+  PERMISSION_CACHE_TTL: {{ .Values.search.permissionCacheTtl | quote }}
+  SEARCH_TIMEOUT: {{ .Values.search.timeout | quote }}
+  SEARCH_MAX_MATCHES: {{ .Values.search.maxMatches | toString | quote }}
+  MCP_TRANSPORT: {{ .Values.mcp.transport | quote }}
+  INDEXER_RESYNC_INTERVAL: {{ .Values.indexer.resyncInterval | quote }}
+  INDEXER_CONCURRENCY: {{ .Values.indexer.concurrency | toString | quote }}
+  INDEXER_MAX_FILE_SIZE: {{ .Values.indexer.maxFileSize | int64 | toString | quote }}
+{{- if .Values.proxy.enabled }}
+{{- $p := include "gcs.fullname" . }}
+---
+# Proxy routing: deploy/compose/Caddyfile (ADR-4) with the release's Service names.
+# scripts/checks/helm_chart.py keeps both route tables identical.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $p }}-proxy
+  labels:
+    {{- include "gcs.componentLabels" (list . "proxy") | nindent 4 }}
+data:
+  Caddyfile: |
+    {
+    	auto_https off
+    	admin off
+    }
+
+    :8080 {
+    	encode gzip
+
+    	handle /app/api/* {
+    		reverse_proxy {{$p}}-api:8080
+    	}
+    	@mcp path /mcp /mcp/*
+    	handle @mcp {
+    		reverse_proxy {{$p}}-mcp:8082 {
+    			flush_interval -1
+    		}
+    	}
+    	handle /hooks/gitlab {
+    		reverse_proxy {{$p}}-indexer:8081
+    	}
+    	@app path /app /app/*
+    	handle @app {
+    		reverse_proxy {{$p}}-web:8080
+    	}
+    	handle {
+    		reverse_proxy {{$p}}-landing:8080
+    	}
+
+    	header {
+    		X-Content-Type-Options nosniff
+    		Referrer-Policy same-origin
+    		X-Frame-Options DENY
+    		-Server
+    	}
+    }
+{{- end }}

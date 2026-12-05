@@ -1,93 +1,189 @@
-# gitlab-code-search
+# GitLab Code Search
 
+Fast, permission-aware code search for **GitLab CE**, self-hosted next to your GitLab. You sign in with
+GitLab and search every repository you may read, using literal text or regular expressions with
+repository, language and path filters. Results link straight to the line in GitLab. AI assistants
+get the same search through an **MCP server**, with the same permissions.
 
+- **Permission-aware:** GitLab decides what each user may read. Nobody sees code from a project they
+  cannot open in GitLab, not even in result counts.
+- **Always current:** a GitLab system hook updates the index within seconds of a push, rename,
+  move, archive, visibility change or deletion. An hourly full resync is the safety net.
+- **Self-contained:** seven small containers, no external services, no GitLab plugin, works with
+  any GitLab CE (or EE) instance. Install with Docker Compose or Helm.
 
-## Getting started
+| Search results (`/app`) | Same query, another user | Through MCP in an AI assistant |
+|---|---|---|
+| ![Regex search with a language filter across three repositories](web/screenshots/landing/S1-results-light.png) | ![The same search for a user who may not read the private project](web/screenshots/landing/S2-permissions-light.png) | ![An assistant calling search_code (illustration)](landing/screenshots/s3-mcp-light.png) |
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+Screenshots of the web app against the test fixtures; the MCP picture illustrates a generic chat client.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## Contents
 
-## Add your files
+- [Architecture](#architecture)
+- [Installation](#installation) → [docs/install.md](docs/install.md)
+- [Configuration](#configuration) → [docs/configuration.md](docs/configuration.md)
+- [Operations](#operations) → [docs/operations.md](docs/operations.md)
+- [MCP clients](#mcp-clients) → [docs/mcp.md](docs/mcp.md)
+- [Development and testing](#development-and-testing)
+- [Documentation map](#documentation-map)
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## Architecture
 
+```mermaid
+flowchart LR
+  user([Browser]) -->|HTTPS| proxy
+  ai([MCP client]) -->|Bearer GitLab token| proxy
+  subgraph product[GitLab Code Search]
+    proxy[proxy<br/>Caddy]
+    landing[landing<br/>static]
+    web[web<br/>SPA]
+    api[api<br/>Go]
+    mcp[mcp<br/>Go]
+    indexer[indexer<br/>Go]
+    zoekt[zoekt-webserver]
+    index[(index volume)]
+    sessions[(sessions volume)]
+    proxy -->|/| landing
+    proxy -->|/app| web
+    proxy -->|/app/api| api
+    proxy -->|/mcp| mcp
+    proxy -->|/hooks/gitlab| indexer
+    api --> zoekt
+    mcp --> zoekt
+    api --- sessions
+    indexer -->|writes shards| index
+    zoekt -->|reads| index
+  end
+  gitlab[(GitLab CE)]
+  user -.->|OAuth sign-in| gitlab
+  api -->|user token: identity, readable projects, files| gitlab
+  mcp -->|user token| gitlab
+  indexer -->|admin token: list projects, git clone| gitlab
+  gitlab -->|system hook| proxy
 ```
-cd existing_repo
-git remote add origin https://github.com/DACdigital/gitlab-code-search.git
-git branch -M master
-git push -uf origin master
-```
 
-## Integrate with your tools
+| Component | What it does |
+|---|---|
+| **proxy** (Caddy) | The only published port. Routes `/` → landing, `/app` → web, `/app/api/*` → api, `/mcp` → mcp, `/hooks/gitlab` → indexer. Adds security headers, streams MCP responses unbuffered. |
+| **landing** | Static product page at `/`. |
+| **web** | Search UI at `/app` (Preact SPA): search box, regex and case toggles, repository/language/path filters, results grouped by repository with links to GitLab. |
+| **api** (Go) | GitLab sign-in (OAuth 2 + PKCE), server-side encrypted sessions, `/app/api/search` and `/app/api/file` ([OpenAPI](docs/openapi.yaml)). |
+| **mcp** (Go) | MCP server at `/mcp` with the tools `search_code` and `get_file`. Authenticates each request with the caller's GitLab token. |
+| **indexer** (Go) | Lists every GitLab project with an admin token, clones default branches in memory and writes [Zoekt](https://github.com/sourcegraph/zoekt) shards. It also receives GitLab hooks and resyncs single projects through a deduplicating queue. |
+| **zoekt-webserver** | Trigram search over the shards (read-only). |
 
-* [Set up project integrations](https://github.com/DACdigital/gitlab-code-search/-/settings/integrations)
+**How permissions work.** The index holds every repository and has no ACLs. On each search, api or
+mcp asks GitLab, with the user's own token, which projects the user may read (Reporter or higher,
+plus public and internal projects), caches that for 60 s, and passes it to Zoekt as an allow-list.
+Ranking and limits only ever see readable repositories. Files are fetched from GitLab with the
+user's token. If GitLab is unreachable, the request fails. Details:
+[security model](docs/operations.md#security-model), ADR-5 in [docs/architecture.md](docs/architecture.md).
 
-## Collaborate with your team
-
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
-
-## Test and Deploy
-
-Use the built-in continuous integration in GitLab.
-
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+All design decisions (components, languages, repo layout, routing, permissions, indexing, config):
+[docs/architecture.md](docs/architecture.md).
 
 ## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+Full guide: **[docs/install.md](docs/install.md)**. In short:
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+1. **In GitLab** (as an administrator):
+   - an **OAuth application** with redirect URI `PUBLIC_URL/app/api/auth/callback`, confidential,
+     scopes `openid profile read_api` → `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`;
+   - a **service token** of an admin user with scopes `read_api` + `read_repository` →
+     `GITLAB_INDEXER_TOKEN`;
+   - two random secrets (`openssl rand -base64 32`) → `SESSION_SECRET`, `GITLAB_HOOK_SECRET`;
+   - if the product runs on a private network: *Admin area → Settings → Network → Outbound requests →
+     Allow requests to the local network from system hooks*.
+2. **Docker Compose:**
+   ```sh
+   cp .env.example ~/.secrets/gcs.env          # set PUBLIC_URL, GITLAB_URL, the five secrets, HTTP_BIND
+   make images ENV_FILE=~/.secrets/gcs.env
+   make up ENV_FILE=~/.secrets/gcs.env         # proxy on HTTP_BIND:HTTP_PORT
+   ```
+   **Helm:** `helm install gcs deploy/helm/gitlab-code-search --set publicUrl=… --set gitlab.url=… --set secrets.existingSecret=…`
+   ([install § 5](docs/install.md#5-install-with-helm), [chart README](deploy/helm/gitlab-code-search/README.md)).
+3. **System hook** to `PUBLIC_URL/hooks/gitlab` with secret token `GITLAB_HOOK_SECRET` and push, tag push
+   and repository update events, created in the admin UI or with
+   `docker compose … run --rm -T indexer register-hook < admin.token`
+   ([install § 6](docs/install.md#6-register-the-system-hook)).
+4. Open `PUBLIC_URL`, sign in with GitLab and search ([install § 7](docs/install.md#7-verify-the-installation)).
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+`GITLAB_URL` must be exactly GitLab's `external_url`, or sign-in ends on the GitLab dashboard.
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## Configuration
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+Everything is set through environment variables (compose env file) or Helm values. There are no
+config files. Every variable and every Helm value, with defaults and guidance:
+**[docs/configuration.md](docs/configuration.md)**. The annotated template is [.env.example](.env.example).
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## Operations
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+**[docs/operations.md](docs/operations.md)** covers:
+- [full resync](docs/operations.md#full-resync) (`docker compose … exec indexer service resync`);
+- [monitoring and health](docs/operations.md#monitoring-and-health): healthchecks, `/status`, Prometheus metrics, alerts;
+- [backups](docs/operations.md#backups): only the secrets matter, the index is rebuilt from GitLab;
+- [upgrades](docs/operations.md#upgrades) and rollback;
+- [scaling](docs/operations.md#scaling);
+- [credential rotation](docs/operations.md#rotate-credentials);
+- [security model](docs/operations.md#security-model);
+- [troubleshooting](docs/operations.md#troubleshooting).
 
-## License
-For open source projects, say how it is licensed.
+## MCP clients
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Endpoint `PUBLIC_URL/mcp` (streamable HTTP). Each user authenticates with their own GitLab personal
+access token (scope `read_api`) and sees exactly what they could see in GitLab. Example for Claude Code:
+
+```sh
+claude mcp add --transport http gitlab-code-search https://search.example.com/mcp \
+  --header "Authorization: Bearer $GITLAB_TOKEN"
+```
+
+VS Code, Cursor, Codex CLI, Claude Desktop, stdio mode, the tool reference and a `curl` smoke test:
+**[docs/mcp.md](docs/mcp.md)**.
+
+## Development and testing
+
+Requirements: Docker with compose and Node 24. Go and Helm run in pinned containers when they are not
+installed.
+
+```sh
+make hooks                 # once after cloning: pre-commit and pre-push checks
+make build test lint       # Go binaries, static builds, unit tests, gofmt/vet/compose/Caddy checks
+make images                # the 7 production images
+make up ENV_FILE=<env>     # start the stack; make ps / make logs / make down
+make e2e ENV_FILE=<env>    # end-to-end suite against the running stack (~2 min)
+make e2e-stable ENV_FILE=<env>   # QA gate: every e2e test 3 times
+make helm-check            # helm lint, template, kubeconform, rendered Caddyfile
+make check                 # repository harness checks; must be green before every push
+```
+
+**`make e2e`** runs a route smoke test, then the Playwright suite against the real GitLab: landing
+page, SSO sign-in and sign-out through GitLab's login and consent pages, the permission matrix
+(private, internal and public projects; Guest, outsider and blocked users), search features,
+MCP and incremental sync through the system hook. It needs the test fixtures seeded on the GitLab
+instance ([test/fixtures/README.md](test/fixtures/README.md)) and an OAuth application for the stack's
+`PUBLIC_URL`. Coverage, prerequisites and the report: [e2e/README.md](e2e/README.md).
+
+Unit tests run against a fake GitLab that encodes the same access matrix and a real Zoekt index
+(`go test ./...`). More end-to-end scripts for single components are in `tools/` (`verify-indexer.sh`,
+`verify-hooks.sh`, `verify-search.sh`, `verify-mcp.sh`, `verify-compose.sh`).
+
+Contributing: branch from `develop` (`feature/GIT-<n>-<slug>`), `make check` green, merge request into
+`develop`. `master` changes only through release MRs. Agent rules: [CLAUDE.md](CLAUDE.md) and
+[knowledge/](knowledge/README.md).
+
+## Documentation map
+
+| Document | Contents |
+|---|---|
+| [docs/install.md](docs/install.md) | Installation on any GitLab CE: OAuth app, tokens, hook, compose, Helm, verification |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable and Helm value |
+| [docs/operations.md](docs/operations.md) | Resync, monitoring, backups, upgrades, scaling, rotation, security, troubleshooting |
+| [docs/mcp.md](docs/mcp.md) | MCP tools and client setup |
+| [docs/architecture.md](docs/architecture.md) | Architecture decisions (ADR-1 … ADR-8) |
+| [docs/deploy.md](docs/deploy.md) | Images and the compose stack in detail |
+| [docs/auth.md](docs/auth.md) | Sign-in flow, sessions, `login_error` codes |
+| [docs/openapi.yaml](docs/openapi.yaml) | Search API contract |
+| [deploy/helm/gitlab-code-search/README.md](deploy/helm/gitlab-code-search/README.md) | Helm chart design and validation |
+| [e2e/README.md](e2e/README.md) | End-to-end test suite |

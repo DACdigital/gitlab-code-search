@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      LISTEN_ADDR: ":8080"
+      GITLAB_URL: ${GITLAB_URL:-}
+      APP_SECRET: ${APP_SECRET:-}

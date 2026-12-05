@@ -1,0 +1,10 @@
+:root {
+  --color-bg: #ffffff;
+  --color-fg: #1f2328;
+  --space-4: 16px;
+  --focus-ring: 0 0 0 2px var(--color-bg);
+}
+:root[data-theme="dark"] {
+  --color-bg: #0d1117;
+  --color-fg: #e6edf3;
+}

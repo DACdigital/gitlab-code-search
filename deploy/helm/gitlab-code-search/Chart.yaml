@@ -1,0 +1,14 @@
+apiVersion: v2
+name: gitlab-code-search
+description: Permission-aware code search for GitLab CE (landing page, web app, search API, MCP server, Zoekt indexer).
+type: application
+# Chart version (SemVer). Bump on every chart change.
+version: 0.1.0
+# Default image tag for every component (image.tag overrides it). Matches IMAGE_TAG of `make images`.
+appVersion: "dev"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/DACdigital/gitlab-code-search
+sources:
+  - https://github.com/DACdigital/gitlab-code-search
+icon: https://github.com/DACdigital/gitlab-code-search/-/raw/develop/shared/logo.svg
+keywords: [gitlab, code-search, zoekt, mcp]

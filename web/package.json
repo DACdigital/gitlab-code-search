@@ -1,0 +1,30 @@
+{
+  "name": "gitlab-code-search-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "GitLab Code Search web app served under /app (GIT-14)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/preact": "^3.2.6",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^24.19.4",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.0.1",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

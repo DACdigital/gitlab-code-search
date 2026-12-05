@@ -1,0 +1,56 @@
+# Token pairs for scripts/checks/contrast.py: <foreground> <background> <minimum ratio>
+# Source: GIT-7 spec §10.2 (owner of the tokens). Text ≥ 4.5, UI borders/focus/underline ≥ 3.
+# Every pair is checked in the light and in the dark theme.
+# A new token used as text or UI on a background? Add its pair here in the same MR.
+
+# Body text
+--color-fg              --color-bg               4.5
+--color-fg              --color-bg-subtle        4.5
+--color-fg              --color-bg-inset         4.5
+--color-fg              --color-surface          4.5
+--color-fg              --color-surface-raised   4.5
+--color-fg              --color-accent-subtle    4.5
+--color-fg              --color-match            4.5
+--color-fg              --color-match-line-bg    4.5
+--color-fg              --color-danger-bg        4.5
+--color-fg              --color-warning-bg       4.5
+--color-fg              --color-info-bg          4.5
+
+# Secondary text
+--color-fg-muted        --color-bg               4.5
+--color-fg-muted        --color-bg-subtle        4.5
+--color-fg-muted        --color-bg-inset         4.5
+--color-fg-muted        --color-surface          4.5
+--color-fg-muted        --color-surface-raised   4.5
+--color-fg-muted        --color-match-line-bg    4.5
+
+# Links and accents
+--color-accent          --color-bg               4.5
+--color-accent          --color-bg-subtle        4.5
+--color-accent          --color-surface          4.5
+--color-accent          --color-accent-subtle    4.5
+--color-on-accent       --color-accent           4.5
+--color-on-accent       --color-accent-hover     4.5
+
+# Matches
+--color-match-fg        --color-match            4.5
+
+# Status text
+--color-success         --color-bg               4.5
+--color-success         --color-success-bg       4.5
+--color-danger          --color-bg               4.5
+--color-danger          --color-danger-bg        4.5
+--color-warning         --color-bg               4.5
+--color-warning         --color-warning-bg       4.5
+
+# UI: borders, focus ring, match underline (WCAG 1.4.11)
+--color-border-strong   --color-bg               3
+--color-border-strong   --color-bg-subtle        3
+--color-border-strong   --color-surface-raised   3
+--focus-ring-color      --color-bg               3
+--focus-ring-color      --color-bg-subtle        3
+--focus-ring-color      --color-bg-inset         3
+--focus-ring-color      --color-surface          3
+--focus-ring-color      --color-surface-raised   3
+--color-match-border    --color-bg-subtle        3
+--color-match-border    --color-match            3

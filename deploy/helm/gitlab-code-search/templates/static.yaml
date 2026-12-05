@@ -1,0 +1,44 @@
+{{- /* Landing page (/) and web app (/app): static Caddy sites on :8080. */ -}}
+{{- range $name, $probe := dict "landing" "/" "web" "/app/" }}
+{{- $c := index $.Values $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gcs.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "gcs.componentLabels" (list $ $name) | nindent 4 }}
+spec:
+  replicas: {{ $c.replicas }}
+  selector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list $ $name) | nindent 6 }}
+  template:
+    metadata:
+      {{- include "gcs.podMeta" (list $ $name) | nindent 6 }}
+    spec:
+      {{- include "gcs.podSpecCommon" (list $ $c) | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          {{- include "gcs.containerCommon" (list $ $c) | nindent 10 }}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          {{- include "gcs.probes" (list $ $probe "http") | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- include "gcs.tmpVolume" $ | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gcs.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "gcs.componentLabels" (list $ $name) | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gcs.selectorLabels" (list $ $name) | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http, protocol: TCP}
+{{- end }}
