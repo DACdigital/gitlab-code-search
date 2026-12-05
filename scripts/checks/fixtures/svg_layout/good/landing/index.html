@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<body>
+<!-- Part of the GIT-8 §4 horizontal layout, coordinates from the spec. -->
+<svg viewBox="0 0 1120 400" role="img" aria-labelledby="hiw-t" font-family="system-ui">
+  <title id="hiw-t">How GitLab Code Search works</title>
+  <defs><marker id="arrow" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6"><path d="M0,0 L6,3 L0,6 z"/></marker></defs>
+  <rect x="248" y="40" width="856" height="320" rx="16" fill="none" stroke-dasharray="4 4"/>
+  <text x="1088" y="60" text-anchor="end" font-size="13">GitLab Code Search (your infrastructure)</text>
+  <g>
+    <rect x="16" y="164" width="176" height="72" rx="12"/>
+    <svg x="28" y="190" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2 L22 22"/></svg>
+    <text x="56" y="194" font-size="16" font-weight="600">GitLab CE</text>
+    <text x="56" y="214" font-size="13">repos &amp; access</text>
+  </g>
+  <g transform="translate(264,176)">
+    <rect width="144" height="48" rx="24"/>
+    <text x="72" y="21" text-anchor="middle" font-size="16" font-weight="600">System hooks</text>
+    <text x="72" y="38" text-anchor="middle" font-size="13">push events</text>
+  </g>
+  <rect x="472" y="80" width="160" height="72" rx="12"/>
+  <text x="504" y="110" font-size="16" font-weight="600">Indexer</text>
+  <text x="504" y="130" font-size="13">fetch &amp; update</text>
+  <path d="M192,200 L264,200" marker-end="url(#arrow)"/>
+  <g font-size="13" text-anchor="middle" dominant-baseline="central">
+    <rect x="200" y="189.5" width="40" height="21"/>
+    <text x="220" y="200">push</text>
+    <path d="M552,80 V20 H104 V164" stroke-dasharray="4 4"/>
+    <rect x="288" y="9.5" width="80" height="21"/>
+    <text x="328" y="20">git fetch</text>
+    <path d="M776,236 L776,380 L104,380 L104,236" stroke-dasharray="4 4"/>
+    <rect x="368" y="369.5" width="144" height="21"/>
+    <text x="440" y="380">who can read what?</text>
+  </g>
+  <g transform="scale(0.5)"><path d="M0 0 L5000 5000"/></g>
+</svg>
+</body>
+</html>

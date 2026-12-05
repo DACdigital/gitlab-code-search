@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# pre-push (GIT-24): the full `make check` must be green before anything leaves this machine.
+set -uo pipefail
+root="$(git rev-parse --show-toplevel)"
+if ! bash "$root/scripts/check.sh"; then
+  echo "pre-push: blocked by make check. Fix the problems above, then push again."
+  exit 1
+fi

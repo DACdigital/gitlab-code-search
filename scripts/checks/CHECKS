@@ -1,0 +1,11 @@
+# Harness checks run by scripts/check.sh, in this order. Format: <name> <fast|slow> <description>
+# <name> is scripts/checks/<name>.py or scripts/checks/<name>.sh and must accept --root DIR.
+# fast = also run by the pre-commit hook. Every check needs a bad-* fixture in scripts/checks/fixtures/<name>/.
+# How to add one: knowledge/procedures/adding-a-check.md
+secrets   slow  Secret scan of working tree and git history with gitleaks (seed #4)
+tokens    fast  shared/tokens.css is the only token definition; every var(--x) is defined (seed #1)
+contrast  fast  WCAG contrast of the token pairs in both themes (seed #2)
+svg_layout fast SVG diagrams: inside the viewBox, no overlaps, labels fit their boxes (seed #2)
+harness   fast  CLAUDE.md, knowledge/, .claude/: links, unique titles, index, size budgets
+content   fast  English only; no external CDN/tracker URLs in web and landing sources
+watchdog  fast  Installed GitLab watchdog matches tools/gitlab-watchdog.sh on develop (GIT-22)
