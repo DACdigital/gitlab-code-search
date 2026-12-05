@@ -1,0 +1,1 @@
+SEARCH_TIMEOUT is read from the environment but not declared

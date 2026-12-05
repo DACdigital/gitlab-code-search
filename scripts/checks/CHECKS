@@ -9,3 +9,4 @@ svg_layout fast SVG diagrams: inside the viewBox, no overlaps, labels fit their 
 harness   fast  CLAUDE.md, knowledge/, .claude/: links, unique titles, index, size budgets
 content   fast  English only; no external CDN/tracker URLs in web and landing sources
 watchdog  fast  Installed GitLab watchdog matches tools/gitlab-watchdog.sh on develop (GIT-22)
+config_vars fast  .env.example is the one list of config names; compose and Go use only declared vars; secrets empty (GIT-6)

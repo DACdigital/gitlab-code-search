@@ -19,3 +19,17 @@ make-check:
     - apk add --no-cache bash make python3 git >/dev/null
   script:
     - make check
+
+# Go job (GIT-6, ADR-8): same commands as `make lint test build-go`, run natively in the Go image.
+go:
+  stage: check
+  tags: [docker]
+  image: golang:1.27.4-alpine3.24   # same pinned version as GO_IMAGE in the Makefile
+  variables:
+    CGO_ENABLED: "0"
+    GOFLAGS: -buildvcs=false
+  script:
+    - test -z "$(gofmt -l indexer api mcp internal)" || { gofmt -l indexer api mcp internal; echo "run make fmt"; exit 1; }
+    - go vet ./...
+    - go test ./...
+    - for s in indexer api mcp; do go build -trimpath -o bin/$s ./$s; done
