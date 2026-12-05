@@ -1,59 +1,189 @@
 # GitLab Code Search
 
-Self-contained, permission-aware code search for GitLab CE: a Zoekt index kept in sync by
-GitLab hooks, a search API and web app behind GitLab SSO, an MCP server for AI assistants, and a
-static landing page.
+Fast, permission-aware code search for **GitLab CE**, self-hosted next to your GitLab. You sign in with
+GitLab and search every repository you may read, using literal text or regular expressions with
+repository, language and path filters. Results link straight to the line in GitLab. AI assistants
+get the same search through an **MCP server**, with the same permissions.
 
-> Work in progress. The full README (installation on any GitLab CE, configuration,
-> operations) is owned by GIT-19.
+- **Permission-aware:** GitLab decides what each user may read. Nobody sees code from a project they
+  cannot open in GitLab, not even in result counts.
+- **Always current:** a GitLab system hook updates the index within seconds of a push, rename,
+  move, archive, visibility change or deletion. An hourly full resync is the safety net.
+- **Self-contained:** seven small containers, no external services, no GitLab plugin, works with
+  any GitLab CE (or EE) instance. Install with Docker Compose or Helm.
 
-- Architecture, repo layout, routing, permission model and every config variable:
-  [docs/architecture.md](docs/architecture.md)
-- Docker images and the production compose stack (image names, configuration, verification):
-  [docs/deploy.md](docs/deploy.md)
-- MCP server for AI assistants (tools, client configuration): [docs/mcp.md](docs/mcp.md)
-- Rules for contributors (agents): [CLAUDE.md](CLAUDE.md), [knowledge/](knowledge/README.md)
+| Search results (`/app`) | Same query, another user | Through MCP in an AI assistant |
+|---|---|---|
+| ![Regex search with a language filter across three repositories](web/screenshots/landing/S1-results-light.png) | ![The same search for a user who may not read the private project](web/screenshots/landing/S2-permissions-light.png) | ![An assistant calling search_code (illustration)](landing/screenshots/s3-mcp-light.png) |
 
-## Dev quick start
+Screenshots of the web app against the test fixtures; the MCP picture illustrates a generic chat client.
 
-Requires Docker (with compose) and Node 24. Go is used from a container if it isn't installed.
+## Contents
 
-```sh
-make hooks             # once after cloning
-cp .env.example .env   # optional; without .env the stack starts with .env.example
-make build test lint   # binaries, static builds, unit tests, static checks
-make images            # build all 7 images (docs/deploy.md)
-make up                # proxy on http://127.0.0.1:8080 (HTTP_BIND / HTTP_PORT)
-make e2e               # route smoke test (Playwright suite: GIT-18)
-make down
-make check             # harness checks; must be green before every push and review
+- [Architecture](#architecture)
+- [Installation](#installation) → [docs/install.md](docs/install.md)
+- [Configuration](#configuration) → [docs/configuration.md](docs/configuration.md)
+- [Operations](#operations) → [docs/operations.md](docs/operations.md)
+- [MCP clients](#mcp-clients) → [docs/mcp.md](docs/mcp.md)
+- [Development and testing](#development-and-testing)
+- [Documentation map](#documentation-map)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  user([Browser]) -->|HTTPS| proxy
+  ai([MCP client]) -->|Bearer GitLab token| proxy
+  subgraph product[GitLab Code Search]
+    proxy[proxy<br/>Caddy]
+    landing[landing<br/>static]
+    web[web<br/>SPA]
+    api[api<br/>Go]
+    mcp[mcp<br/>Go]
+    indexer[indexer<br/>Go]
+    zoekt[zoekt-webserver]
+    index[(index volume)]
+    sessions[(sessions volume)]
+    proxy -->|/| landing
+    proxy -->|/app| web
+    proxy -->|/app/api| api
+    proxy -->|/mcp| mcp
+    proxy -->|/hooks/gitlab| indexer
+    api --> zoekt
+    mcp --> zoekt
+    api --- sessions
+    indexer -->|writes shards| index
+    zoekt -->|reads| index
+  end
+  gitlab[(GitLab CE)]
+  user -.->|OAuth sign-in| gitlab
+  api -->|user token: identity, readable projects, files| gitlab
+  mcp -->|user token| gitlab
+  indexer -->|admin token: list projects, git clone| gitlab
+  gitlab -->|system hook| proxy
 ```
 
-## Keeping the index in sync: GitLab hooks
+| Component | What it does |
+|---|---|
+| **proxy** (Caddy) | The only published port. Routes `/` → landing, `/app` → web, `/app/api/*` → api, `/mcp` → mcp, `/hooks/gitlab` → indexer. Adds security headers, streams MCP responses unbuffered. |
+| **landing** | Static product page at `/`. |
+| **web** | Search UI at `/app` (Preact SPA): search box, regex and case toggles, repository/language/path filters, results grouped by repository with links to GitLab. |
+| **api** (Go) | GitLab sign-in (OAuth 2 + PKCE), server-side encrypted sessions, `/app/api/search` and `/app/api/file` ([OpenAPI](docs/openapi.yaml)). |
+| **mcp** (Go) | MCP server at `/mcp` with the tools `search_code` and `get_file`. Authenticates each request with the caller's GitLab token. |
+| **indexer** (Go) | Lists every GitLab project with an admin token, clones default branches in memory and writes [Zoekt](https://github.com/sourcegraph/zoekt) shards. It also receives GitLab hooks and resyncs single projects through a deduplicating queue. |
+| **zoekt-webserver** | Trigram search over the shards (read-only). |
 
-The indexer runs a full resync at startup and every `INDEXER_RESYNC_INTERVAL`. GitLab hooks
-apply changes within seconds: pushes to the default branch, new, deleted, renamed and
-transferred projects, archived projects, and visibility changes. Details: ADR-6 in
+**How permissions work.** The index holds every repository and has no ACLs. On each search, api or
+mcp asks GitLab, with the user's own token, which projects the user may read (Reporter or higher,
+plus public and internal projects), caches that for 60 s, and passes it to Zoekt as an allow-list.
+Ranking and limits only ever see readable repositories. Files are fetched from GitLab with the
+user's token. If GitLab is unreachable, the request fails. Details:
+[security model](docs/operations.md#security-model), ADR-5 in [docs/architecture.md](docs/architecture.md).
+
+All design decisions (components, languages, repo layout, routing, permissions, indexing, config):
 [docs/architecture.md](docs/architecture.md).
 
-1. Set `GITLAB_HOOK_SECRET` (e.g. `openssl rand -base64 32`) in `.env` and restart the indexer.
-2. Make sure GitLab can reach `PUBLIC_URL/hooks/gitlab`. Admin → Settings → Network → Outbound
-   requests must allow local requests from system hooks if the product runs on the GitLab host
-   or network.
-3. Register the **system hook** with an admin token that has the `api` scope. The token is read
-   from stdin (or `-token-file`) and is not stored. Running the command again updates the same
-   hook, which also rotates the secret:
-   ```sh
-   docker compose --env-file .env -f deploy/compose/docker-compose.yml run --rm -T indexer \
-     register-hook < ~/.secrets/gitlab-admin.token
-   # system hook 3 -> https://search.example.com/hooks/gitlab (push=true tag_push=true repository_update=true ssl_verify=true)
-   ```
-   Flags: `-gitlab URL` (default `GITLAB_INTERNAL_URL` / `GITLAB_URL`), `-url URL` (default
-   `PUBLIC_URL/hooks/gitlab`), `-delete` to remove the hook.
-4. Fallback without instance admin rights: add a per-project **push webhook** with
-   `-project group/name` (needs a token with the Maintainer role on that project). Project
-   webhooks only see pushes, so the full resync picks up renames and deletions.
+## Installation
 
-Check: `GET /status` on the indexer (internal port 8081) shows `hook_events` and `hook_queue`;
-`/metrics` exports `gcs_indexer_hook_*`. End-to-end check on the local GitLab:
-`tools/verify-hooks.sh`.
+Full guide: **[docs/install.md](docs/install.md)**. In short:
+
+1. **In GitLab** (as an administrator):
+   - an **OAuth application** with redirect URI `PUBLIC_URL/app/api/auth/callback`, confidential,
+     scopes `openid profile read_api` → `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`;
+   - a **service token** of an admin user with scopes `read_api` + `read_repository` →
+     `GITLAB_INDEXER_TOKEN`;
+   - two random secrets (`openssl rand -base64 32`) → `SESSION_SECRET`, `GITLAB_HOOK_SECRET`;
+   - if the product runs on a private network: *Admin area → Settings → Network → Outbound requests →
+     Allow requests to the local network from system hooks*.
+2. **Docker Compose:**
+   ```sh
+   cp .env.example ~/.secrets/gcs.env          # set PUBLIC_URL, GITLAB_URL, the five secrets, HTTP_BIND
+   make images ENV_FILE=~/.secrets/gcs.env
+   make up ENV_FILE=~/.secrets/gcs.env         # proxy on HTTP_BIND:HTTP_PORT
+   ```
+   **Helm:** `helm install gcs deploy/helm/gitlab-code-search --set publicUrl=… --set gitlab.url=… --set secrets.existingSecret=…`
+   ([install § 5](docs/install.md#5-install-with-helm), [chart README](deploy/helm/gitlab-code-search/README.md)).
+3. **System hook** to `PUBLIC_URL/hooks/gitlab` with secret token `GITLAB_HOOK_SECRET` and push, tag push
+   and repository update events, created in the admin UI or with
+   `docker compose … run --rm -T indexer register-hook < admin.token`
+   ([install § 6](docs/install.md#6-register-the-system-hook)).
+4. Open `PUBLIC_URL`, sign in with GitLab and search ([install § 7](docs/install.md#7-verify-the-installation)).
+
+`GITLAB_URL` must be exactly GitLab's `external_url`, or sign-in ends on the GitLab dashboard.
+
+## Configuration
+
+Everything is set through environment variables (compose env file) or Helm values. There are no
+config files. Every variable and every Helm value, with defaults and guidance:
+**[docs/configuration.md](docs/configuration.md)**. The annotated template is [.env.example](.env.example).
+
+## Operations
+
+**[docs/operations.md](docs/operations.md)** covers:
+- [full resync](docs/operations.md#full-resync) (`docker compose … exec indexer service resync`);
+- [monitoring and health](docs/operations.md#monitoring-and-health): healthchecks, `/status`, Prometheus metrics, alerts;
+- [backups](docs/operations.md#backups): only the secrets matter, the index is rebuilt from GitLab;
+- [upgrades](docs/operations.md#upgrades) and rollback;
+- [scaling](docs/operations.md#scaling);
+- [credential rotation](docs/operations.md#rotate-credentials);
+- [security model](docs/operations.md#security-model);
+- [troubleshooting](docs/operations.md#troubleshooting).
+
+## MCP clients
+
+Endpoint `PUBLIC_URL/mcp` (streamable HTTP). Each user authenticates with their own GitLab personal
+access token (scope `read_api`) and sees exactly what they could see in GitLab. Example for Claude Code:
+
+```sh
+claude mcp add --transport http gitlab-code-search https://search.example.com/mcp \
+  --header "Authorization: Bearer $GITLAB_TOKEN"
+```
+
+VS Code, Cursor, Codex CLI, Claude Desktop, stdio mode, the tool reference and a `curl` smoke test:
+**[docs/mcp.md](docs/mcp.md)**.
+
+## Development and testing
+
+Requirements: Docker with compose and Node 24. Go and Helm run in pinned containers when they are not
+installed.
+
+```sh
+make hooks                 # once after cloning: pre-commit and pre-push checks
+make build test lint       # Go binaries, static builds, unit tests, gofmt/vet/compose/Caddy checks
+make images                # the 7 production images
+make up ENV_FILE=<env>     # start the stack; make ps / make logs / make down
+make e2e ENV_FILE=<env>    # end-to-end suite against the running stack (~2 min)
+make e2e-stable ENV_FILE=<env>   # QA gate: every e2e test 3 times
+make helm-check            # helm lint, template, kubeconform, rendered Caddyfile
+make check                 # repository harness checks; must be green before every push
+```
+
+**`make e2e`** runs a route smoke test, then the Playwright suite against the real GitLab: landing
+page, SSO sign-in and sign-out through GitLab's login and consent pages, the permission matrix
+(private, internal and public projects; Guest, outsider and blocked users), search features,
+MCP and incremental sync through the system hook. It needs the test fixtures seeded on the GitLab
+instance ([test/fixtures/README.md](test/fixtures/README.md)) and an OAuth application for the stack's
+`PUBLIC_URL`. Coverage, prerequisites and the report: [e2e/README.md](e2e/README.md).
+
+Unit tests run against a fake GitLab that encodes the same access matrix and a real Zoekt index
+(`go test ./...`). More end-to-end scripts for single components are in `tools/` (`verify-indexer.sh`,
+`verify-hooks.sh`, `verify-search.sh`, `verify-mcp.sh`, `verify-compose.sh`).
+
+Contributing: branch from `develop` (`feature/GIT-<n>-<slug>`), `make check` green, merge request into
+`develop`. `master` changes only through release MRs. Agent rules: [CLAUDE.md](CLAUDE.md) and
+[knowledge/](knowledge/README.md).
+
+## Documentation map
+
+| Document | Contents |
+|---|---|
+| [docs/install.md](docs/install.md) | Installation on any GitLab CE: OAuth app, tokens, hook, compose, Helm, verification |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable and Helm value |
+| [docs/operations.md](docs/operations.md) | Resync, monitoring, backups, upgrades, scaling, rotation, security, troubleshooting |
+| [docs/mcp.md](docs/mcp.md) | MCP tools and client setup |
+| [docs/architecture.md](docs/architecture.md) | Architecture decisions (ADR-1 … ADR-8) |
+| [docs/deploy.md](docs/deploy.md) | Images and the compose stack in detail |
+| [docs/auth.md](docs/auth.md) | Sign-in flow, sessions, `login_error` codes |
+| [docs/openapi.yaml](docs/openapi.yaml) | Search API contract |
+| [deploy/helm/gitlab-code-search/README.md](deploy/helm/gitlab-code-search/README.md) | Helm chart design and validation |
+| [e2e/README.md](e2e/README.md) | End-to-end test suite |
