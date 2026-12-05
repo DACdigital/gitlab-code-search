@@ -45,25 +45,78 @@ func adminResyncHandler(s *Syncer) http.Handler {
 	})
 }
 
-// statusHandler serves GET /status: last resync summary and counters as JSON.
-func statusHandler(src statusSource, adminToken *bool) http.Handler {
+// hookStats exposes the hook queue and event counters (GIT-10); q is nil without a token.
+type hookStats struct {
+	q *projectQueue
+	c *hookCounters
+}
+
+func (h *hookStats) fill(st *Status) {
+	if h == nil {
+		return
+	}
+	if h.c != nil {
+		st.HookEvents = h.c.snapshot()
+	}
+	if h.q != nil {
+		qs := h.q.Status()
+		st.HookQueue = &qs
+	}
+}
+
+// statusHandler serves GET /status: last resync summary, counters, hook queue as JSON.
+func statusHandler(src statusSource, adminToken *bool, hooks *hookStats) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if src == nil {
-			httpx.JSON(w, http.StatusOK, Status{ResyncEnabled: false, Counters: map[string]int64{}})
-			return
+		st := Status{ResyncEnabled: false, Counters: map[string]int64{}}
+		if src != nil {
+			st = src.Status()
+			st.AdminToken = adminToken
 		}
-		st := src.Status()
-		st.AdminToken = adminToken
+		hooks.fill(&st)
 		httpx.JSON(w, http.StatusOK, st)
 	})
 }
 
 // metricsHandler serves GET /metrics in the Prometheus text format (no client library needed).
-func metricsHandler(src statusSource, shardDir string, adminToken *bool) http.Handler {
+func metricsHandler(src statusSource, shardDir string, adminToken *bool, hooks *hookStats) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		writeMetrics(w, src, shardDir, adminToken)
+		writeHookMetrics(w, hooks)
 	})
+}
+
+// writeHookMetrics writes the gcs_indexer_hook_* series (GIT-10).
+func writeHookMetrics(w io.Writer, hooks *hookStats) {
+	var st Status
+	hooks.fill(&st)
+	g := func(name, help, typ string, lines ...string) {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, typ)
+		for _, l := range lines {
+			fmt.Fprintf(w, "%s%s\n", name, l)
+		}
+	}
+	keys := make([]string, 0, len(st.HookEvents))
+	for k := range st.HookEvents {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		event, action, _ := strings.Cut(k, "/")
+		lines = append(lines, fmt.Sprintf(`{event=%q,action=%q} %d`, event, action, st.HookEvents[k]))
+	}
+	g("gcs_indexer_hook_events_total", "Hook calls by event and action (rejected = bad token or payload).", "counter", lines...)
+	if q := st.HookQueue; q != nil {
+		g("gcs_indexer_hook_queue", "Hook-triggered project syncs by state.", "gauge",
+			fmt.Sprintf(`{state="queued"} %d`, q.Queued),
+			fmt.Sprintf(`{state="running"} %d`, q.Running),
+			fmt.Sprintf(`{state="retrying"} %d`, q.Retrying))
+		g("gcs_indexer_hook_syncs_total", "Hook-triggered project syncs by result.", "counter",
+			fmt.Sprintf(`{result="ok"} %d`, q.Counters["synced"]),
+			fmt.Sprintf(`{result="failed"} %d`, q.Counters["failed"]),
+			fmt.Sprintf(`{result="gave_up"} %d`, q.Counters["gave_up"]))
+	}
 }
 
 func writeMetrics(w io.Writer, src statusSource, shardDir string, adminToken *bool) {

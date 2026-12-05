@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 type gitlabAPI interface {
 	ListAllProjects(ctx context.Context) ([]gitlab.Project, error)
 	GetBranch(ctx context.Context, projectID int, branch string) (*gitlab.Branch, error)
+	GetProject(ctx context.Context, idOrPath string) (*gitlab.Project, error)
 }
 
 // Outcome of syncing one project.
@@ -29,6 +31,7 @@ const (
 	outUnchanged outcome = "unchanged" // shard on disk already matches SHA, metadata and options
 	outEmpty     outcome = "empty"     // no commits on the default branch; shards removed
 	outFailed    outcome = "failed"    // error; old shards (if any) kept
+	outRemoved   outcome = "removed"   // project gone or excluded; shards deleted (SyncOne only)
 )
 
 // exclusion returns why a project is not indexed, or "" if it is.
@@ -240,7 +243,11 @@ func (s *Syncer) resync(ctx context.Context, sum *Summary) {
 func (s *Syncer) SyncProject(ctx context.Context, p gitlab.Project, old []shardInfo) (out outcome, files, large int, err error) {
 	unlock := s.locks.Lock(uint32(p.ID))
 	defer unlock()
+	return s.syncProjectLocked(ctx, p, old)
+}
 
+// syncProjectLocked is SyncProject; the caller holds s.locks for p.ID.
+func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []shardInfo) (out outcome, files, large int, err error) {
 	br, err := s.api.GetBranch(ctx, p.ID, p.DefaultBranch)
 	if errors.Is(err, gitlab.ErrNotFound) {
 		return outEmpty, 0, 0, s.removeAll(old)
@@ -272,6 +279,51 @@ func (s *Syncer) SyncProject(ctx context.Context, p gitlab.Project, old []shardI
 	s.log.Info("indexed project", "project_id", p.ID, "path", p.PathWithNamespace, "branch", p.DefaultBranch,
 		"sha", snap.SHA, "files", files, "skipped_too_large", large, "duration_s", time.Since(start).Seconds())
 	return outIndexed, files, large, s.removeRenamed(old, p.PathWithNamespace)
+}
+
+// SyncOne brings one project's shards up to date from its current GitLab state (GIT-10 hook
+// path). Gone (404), archived, marked for deletion, empty or otherwise excluded projects lose
+// their shards; renamed or transferred ones are rewritten under the new name and the old
+// shards removed; changed metadata (visibility, default branch) or a new SHA trigger a reindex.
+// Idempotent: a second call without changes in GitLab returns outUnchanged without a fetch.
+func (s *Syncer) SyncOne(ctx context.Context, id int) (outcome, string, error) {
+	p, err := s.api.GetProject(ctx, strconv.Itoa(id))
+	if err != nil && !errors.Is(err, gitlab.ErrNotFound) {
+		return outFailed, "", err
+	}
+	// Hold the project lock across scan and write so a concurrent full resync of the same
+	// project cannot change its shards in between.
+	unlock := s.locks.Lock(uint32(id))
+	defer unlock()
+	old, serr := s.shardsOf(uint32(id))
+	if serr != nil {
+		return outFailed, "", fmt.Errorf("scan shards: %w", serr)
+	}
+	if err != nil || exclusion(*p) != "" {
+		why := "gone"
+		if err == nil {
+			why = exclusion(*p)
+		}
+		if rerr := s.removeAll(old); rerr != nil {
+			return outFailed, why, fmt.Errorf("remove shards: %w", rerr)
+		}
+		if len(old) > 0 {
+			s.log.Info("removed repo from index", "repo_id", id, "name", old[0].Name, "reason", why)
+			return outRemoved, why, nil
+		}
+		return outUnchanged, why, nil
+	}
+	out, _, _, err := s.syncProjectLocked(ctx, *p, old)
+	return out, p.PathWithNamespace, err
+}
+
+// shardsOf lists the shards on disk that belong to repo ID id.
+func (s *Syncer) shardsOf(id uint32) ([]shardInfo, error) {
+	all, err := scanShards(s.shardDir)
+	if err != nil {
+		return nil, err
+	}
+	return all[id], nil
 }
 
 // removeRenamed deletes shards of this project that were written under an older name.
@@ -326,6 +378,8 @@ type Status struct {
 	ShardDir      string           `json:"-"`
 	ResyncEnabled bool             `json:"resync_enabled"`
 	AdminToken    *bool            `json:"admin_token,omitempty"`
+	HookEvents    map[string]int64 `json:"hook_events,omitempty"`
+	HookQueue     *QueueStatus     `json:"hook_queue,omitempty"`
 }
 
 func (s *Syncer) Status() Status {
@@ -359,6 +413,22 @@ func (s *Syncer) Request(ctx context.Context) (<-chan Summary, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// RequestAsync queues a resync without waiting for it. If the request buffer is full, runs are
+// already pending and the request is dropped (it would coalesce into them anyway).
+func (s *Syncer) RequestAsync() {
+	select {
+	case s.reqs <- resyncRequest{done: make(chan Summary, 1)}:
+	default:
+	}
+}
+
+// recordHookSync counts the outcome of one hook-triggered project sync.
+func (s *Syncer) recordHookSync(out outcome) {
+	s.mu.Lock()
+	s.counters["hook_"+string(out)]++
+	s.mu.Unlock()
 }
 
 // Loop runs a resync at startup, every interval, and whenever Request is called, until ctx ends.
