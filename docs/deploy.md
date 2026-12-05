@@ -98,9 +98,12 @@ tools/verify-compose.sh ~/.secrets/gcs.env
 
 The script uses the running stack and the GIT-5 fixtures. It checks that:
 1. the images run as non-root and contain no secrets;
-2. the route smoke test (`make e2e`) passes;
+2. the route smoke test (`e2e/smoke.sh`, the first step of `make e2e`) passes;
 3. a headless browser can sign in through GitLab OAuth as `dev-alice` and `outsider-carol` and
    search, and the access matrix holds (alice sees `acme/private-alpha`, carol does not);
 4. the MCP tools work through `/mcp` and over stdio for every fixture user (`tools/verify_mcp.py`);
 5. `/hooks/gitlab` rejects a wrong token and accepts the configured secret;
 6. the index volume survives `docker compose down` and `up`.
+
+The full end-to-end suite (sign-in, permissions, search, MCP, incremental sync, landing page) is
+`make e2e ENV_FILE=~/.secrets/gcs.env`; see [e2e/README.md](../e2e/README.md).

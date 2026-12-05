@@ -1,7 +1,7 @@
 # Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
-.PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes helm-check test test-web lint fmt up down logs ps e2e clean
+.PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes helm-check test test-web lint fmt up down logs ps e2e e2e-stable clean
 
 GO_IMAGE    := golang:1.27.4-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
@@ -104,9 +104,15 @@ logs:
 ps:
 	$(COMPOSE) ps
 
-## End-to-end tests against the running stack (route smoke test now; Playwright from GIT-18).
+## End-to-end tests against the running stack (GIT-18): route smoke test, then the Playwright suite.
+## Report in e2e/report/. Usage: make e2e ENV_FILE=<stack env file> [E2E_ARGS="tests/03-permissions.spec.ts"]
 e2e:
 	@ENV_FILE=$(ENV_FILE) bash e2e/run.sh
+
+## The QA gate before approving (GIT-18): the whole suite with every test run E2E_REPEAT (3) times.
+E2E_REPEAT ?= 3
+e2e-stable:
+	@ENV_FILE=$(ENV_FILE) E2E_REPEAT=$(E2E_REPEAT) bash e2e/run.sh
 
 clean:
 	rm -rf bin web/dist landing/dist

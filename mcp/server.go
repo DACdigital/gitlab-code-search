@@ -262,6 +262,10 @@ func (t *tools) httpHandler() http.Handler {
 				httpx.Error(w, http.StatusServiceUnavailable, "gitlab unavailable")
 				return
 			}
+		} else {
+			// RFC 6750 §3 and docs/mcp.md: a 401 without credentials still names the scheme
+			// (the SDK middleware sends none). Found by the e2e suite (GIT-18).
+			w.Header().Set("WWW-Authenticate", "Bearer")
 		}
 		// The token is now cached: verify (inside the middleware) does not call GitLab again.
 		bearer.ServeHTTP(w, r)
