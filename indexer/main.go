@@ -71,6 +71,16 @@ func serve() int {
 		log.Error("create shard dir", "dir", shardDir, "err", err)
 		return 1
 	}
+	// Temporary clones (gitFetcher.cloneDir). Leftovers of a crashed run are removed at start.
+	cloneDir := filepath.Join(indexDir, "clones")
+	if err := os.RemoveAll(cloneDir); err != nil {
+		log.Error("clean clone dir", "dir", cloneDir, "err", err)
+		return 1
+	}
+	if err := os.MkdirAll(cloneDir, 0o755); err != nil {
+		log.Error("create clone dir", "dir", cloneDir, "err", err)
+		return 1
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -96,7 +106,7 @@ func serve() int {
 				log.Warn("GITLAB_INDEXER_TOKEN is not an admin token; only projects it can see are indexed", "user", u.Username)
 			}
 		}
-		syncer = newSyncer(gl, gitFetcher{token: token}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
+		syncer = newSyncer(gl, gitFetcher{token: token, cloneDir: cloneDir}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
 		go syncer.Loop(ctx, interval)
 		hooks.q = newHookSync(syncer, concurrency, log)
 		hooks.q.Start(ctx)
