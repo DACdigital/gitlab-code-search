@@ -47,7 +47,11 @@ func New(baseURL, token string, hc *http.Client) (*Client, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	return &Client{base: u, token: token, http: hc}, nil
+	// Never follow redirects: Go forwards the PRIVATE-TOKEN header to any redirect target, so a
+	// redirecting GitLab URL could leak the token to another host. GitLab's API does not redirect.
+	noRedirect := *hc
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{base: u, token: token, http: &noRedirect}, nil
 }
 
 // NewUser returns a client that acts as a signed-in user. The token is sent as
