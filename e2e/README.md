@@ -7,10 +7,15 @@ Nothing is mocked: sign-in goes through GitLab's real login and consent pages.
 make up ENV_FILE=~/.secrets/gcs.env          # the stack under test (docs/deploy.md)
 make e2e ENV_FILE=~/.secrets/gcs.env         # smoke test + full suite, ~2 min
 make e2e ENV_FILE=~/.secrets/gcs.env E2E_ARGS="tests/03-permissions.spec.ts"   # one spec
+make e2e-stable ENV_FILE=~/.secrets/gcs.env  # QA gate: every test 3 times (E2E_REPEAT=N), ~2 min
 ```
 
+`make e2e` fails on any failure, on a secret value in the report (`scan-report.mjs`) and on a
+flaky test or `retries` > 0 (`flaky-check.mjs`). `E2E_ARGS` is word-split: no spaces inside one
+argument (`--grep=search.UI`, not `--grep "search UI"`).
+
 **Report:** `e2e/report/summary.md` (Markdown table, also printed), `e2e/report/html/index.html`
-(`npx playwright show-report e2e/report/html`, with screenshots and traces of failures),
+(`npx playwright show-report e2e/report/html`, with screenshots; traces are off because they record secrets),
 `e2e/report/junit.xml`, `e2e/report/results.json`. The directory is gitignored.
 
 ## Prerequisites

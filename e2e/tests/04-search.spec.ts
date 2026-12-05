@@ -1,5 +1,5 @@
 // Literal and regex search, repo/language/path filters, and links to the GitLab file and line.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { env, user } from "../lib/env";
 import { disposeAll, search, type FileResult } from "../lib/api";
 import { isFixtureRepo } from "../lib/fixtures";
@@ -99,54 +99,88 @@ test.describe("search API (dev-alice)", () => {
   }
 });
 
+// The UI fires a search per state change: a regex/case toggle or a filter re-runs the *current*
+// query right away (GIT-7 spec §5.1), and a later Enter aborts that run. "The next /app/api/search
+// response" is therefore a race (GIT-18 review: it failed every second run and, when green, had
+// read the toggle's response for the old query). Wait for the request with exactly the expected
+// params, read only its status, then assert on the settled page and compare it with the API.
+type Params = [string, string][];
+const sameParams = (a: URLSearchParams, want: Params) =>
+  JSON.stringify([...a.entries()].sort()) === JSON.stringify([...want].sort());
+const searchResponse = (page: Page, want: Params) =>
+  page.waitForResponse((r) => {
+    const u = new URL(r.url());
+    return u.pathname === "/app/api/search" && sameParams(u.searchParams, want);
+  });
+async function settledPaths(page: Page, repo: string): Promise<string[]> {
+  await expect(page.locator(".results")).toHaveAttribute("aria-busy", "false");
+  const links = page.locator(`section.repo[data-repo="${repo}"] a.file__path`);
+  return (await links.evaluateAll((els) => els.map((e) => e.getAttribute("title") ?? ""))).sort();
+}
+async function apiPaths(page: Page, want: Params, repo: string): Promise<string[]> {
+  const r = await page.request.get(`/app/api/search?${new URLSearchParams(want)}`);
+  expect(r.status()).toBe(200);
+  const body = (await r.json()) as { results: FileResult[] };
+  return body.results.filter((f) => f.repo === repo).map((f) => f.path).sort();
+}
+
 test.describe("search UI (dev-alice)", () => {
   test("type a query, toggle regex, add filters; result links open the file in GitLab", async ({ page }) => {
     await signedInPage(page, ALICE);
     const box = page.getByPlaceholder("Search code…");
+    const ALPHA = "acme/private-alpha";
 
     // Literal search from the search box.
+    const literal: Params = [["q", "MARKER_PRIVATE_ALPHA_GO"]];
     await box.fill("MARKER_PRIVATE_ALPHA_GO");
-    let resp = page.waitForResponse((r) => r.url().includes("/app/api/search"));
+    let resp = searchResponse(page, literal);
     await box.press("Enter");
     expect((await resp).status()).toBe(200);
-    await expect(page.locator('section.repo[data-repo="acme/private-alpha"]')).toBeVisible();
     expect(new URL(page.url()).searchParams.get("q")).toBe("MARKER_PRIVATE_ALPHA_GO");
+    await expect.poll(() => settledPaths(page, ALPHA)).toEqual(await apiPaths(page, literal, ALPHA));
+    expect((await settledPaths(page, ALPHA)).length).toBeGreaterThan(0);
 
-    // Regex toggle.
-    await box.fill("MARKER_PRIVATE_ALPHA_(GO|PY)\\b");
+    // Regex toggle. The click re-runs the literal query as a regex; Enter then runs the new query.
+    const regexQ = "MARKER_PRIVATE_ALPHA_(GO|PY)\\b";
+    const regex: Params = [["q", regexQ], ["regex", "true"]];
+    await box.fill(regexQ);
     await page.getByRole("button", { name: "Regular expression" }).click();
     await expect(page.getByRole("button", { name: "Regular expression" })).toHaveAttribute("aria-pressed", "true");
-    resp = page.waitForResponse((r) => r.url().includes("/app/api/search") && r.url().includes("regex=true"));
+    resp = searchResponse(page, regex);
     await box.press("Enter");
-    const body = await (await resp).json();
-    const alpha = body.results.filter((f: FileResult) => f.repo === "acme/private-alpha");
+    expect((await resp).status()).toBe(200);
+    expect(new URL(page.url()).searchParams.get("q")).toBe(regexQ);
+    const regexPaths = await apiPaths(page, regex, ALPHA);
+    await expect.poll(() => settledPaths(page, ALPHA)).toEqual(regexPaths);
     // Page 1 is ranked across all repos (this repo's own files mention the markers too), so only
     // check that every private-alpha hit is a .go or .py file; the API spec checks both appear.
-    expect(alpha.length).toBeGreaterThan(0);
-    for (const f of alpha as FileResult[]) expect(["go", "py"]).toContain(ext(f.path));
+    expect(regexPaths.length).toBeGreaterThan(0);
+    for (const path of regexPaths) expect(["go", "py"]).toContain(ext(path));
 
     // Language filter from the combobox (first visible copy: the inline filter bar).
+    const python: Params = [...regex, ["lang", "Python"]];
     const lang = page.getByRole("combobox", { name: "Language" }).first();
     await lang.fill("Python");
-    resp = page.waitForResponse((r) => r.url().includes("/app/api/search") && r.url().includes("lang="));
+    resp = searchResponse(page, python);
     await page.getByRole("option", { name: "Python", exact: true }).first().dispatchEvent("mousedown");
-    const langBody = await (await resp).json();
-    expect(langBody.results.length).toBeGreaterThan(0);
-    for (const f of langBody.results as FileResult[]) expect(ext(f.path)).toBe("py");
+    expect((await resp).status()).toBe(200);
     expect(new URL(page.url()).searchParams.getAll("lang")).toEqual(["Python"]);
+    const pyPaths = await apiPaths(page, python, ALPHA);
+    await expect.poll(() => settledPaths(page, ALPHA)).toEqual(pyPaths);
+    expect(pyPaths.length).toBeGreaterThan(0);
+    for (const path of pyPaths) expect(ext(path)).toBe("py");
     // Fixture repos only: this repo's own Python tools contain the marker strings too.
     await expect(page.locator('section.repo[data-repo^="acme/"]')).toHaveCount(1);
     await page.screenshot({ path: test.info().outputPath("ui-regex-lang-filter.png") });
 
     // Repo + path filters through the URL state (bookmarkable, GIT-7 spec §2).
-    resp = page.waitForResponse((r) => r.url().includes("/app/api/search"));
+    resp = searchResponse(page, [["q", "MARKER_PRIVATE_ALPHA"], ["repo", ALPHA], ["path", "docs/"]]);
     await page.goto("/app/?q=MARKER_PRIVATE_ALPHA&repo=acme%2Fprivate-alpha&path=docs%2F");
     expect((await resp).status()).toBe(200);
-    const section = page.locator('section.repo[data-repo="acme/private-alpha"]');
+    expect(await settledPaths(page, ALPHA)).toEqual(["docs/notes.md"]);
+    const section = page.locator(`section.repo[data-repo="${ALPHA}"]`);
     await expect(section).toBeVisible();
     await expect(page.locator("section.repo[data-repo]")).toHaveCount(1);
-    await expect(section.locator("a.file__path")).toHaveCount(1);
-    await expect(section.locator("a.file__path")).toContainText("docs/notes.md");
 
     // The line link goes to GitLab's blob page at the indexed commit, and GitLab serves it to alice
     // (the browser context is signed in to GitLab from the OAuth flow).

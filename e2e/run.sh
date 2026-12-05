@@ -4,7 +4,9 @@
 # Report: e2e/report/html/index.html, e2e/report/junit.xml, e2e/report/results.json, e2e/report/summary.md
 # Needs: node, docker group (only to mint the admin token when missing), seeded fixtures
 # (test/fixtures/README.md: ~/.secrets/gcs-fixture-users.json). Secrets are read, never printed.
-# Usage: make e2e ENV_FILE=<stack env file> [E2E_ARGS="--grep sso"]   (BASE_URL overrides PUBLIC_URL)
+# Usage: make e2e ENV_FILE=<stack env file> [E2E_ARGS="--grep=sso"] [E2E_REPEAT=3]   (BASE_URL overrides PUBLIC_URL)
+# QA gate before approving: make e2e-stable (every test 3 times in a row). E2E_ARGS is word-split:
+# no spaces inside one argument.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ENV_FILE="${ENV_FILE:-.env.example}"
@@ -39,11 +41,16 @@ fi
 cd e2e
 [ -x node_modules/.bin/playwright ] || npm ci --no-audit --no-fund >/dev/null || { echo "e2e: npm ci failed"; exit 1; }
 npx playwright install chromium >/dev/null || { echo "e2e: playwright install failed"; exit 1; }
+# E2E_REPEAT=N (make e2e-stable: 3) runs every test N times: one green run is no evidence for a UI test.
+REPEAT="${E2E_REPEAT:-1}"
+case "$REPEAT" in ''|*[!0-9]*) echo "e2e: FAILED, E2E_REPEAT must be a number"; exit 1 ;; esac
 # shellcheck disable=SC2086
-npx playwright test ${E2E_ARGS:-}; suite=$?
+npx playwright test --repeat-each="$REPEAT" ${E2E_ARGS:-}; suite=$?
 node summary.mjs report/results.json "$smoke" > report/summary.md && cat report/summary.md
 # The report is meant to be attached to issues: it must not contain any secret value.
 node scan-report.mjs report || suite=1
+# Retries off and no flaky tests (GIT-18 review: a test failed every second run).
+node flaky-check.mjs report/results.json || suite=1
 echo
 echo "report: e2e/report/html/index.html (npx playwright show-report e2e/report/html), e2e/report/junit.xml"
 if [ $smoke -ne 0 ] || [ $suite -ne 0 ]; then echo "e2e: FAILED"; exit 1; fi
