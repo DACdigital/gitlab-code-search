@@ -7,3 +7,6 @@ node_modules/
 dist/
 e2e/report/
 landing/screenshots/out/
+
+# Decrypted SOPS files
+*.dec
