@@ -56,6 +56,9 @@ type auth struct {
 	httpClient *http.Client
 	now        func() time.Time
 	refreshMu  sync.Mutex // GitLab rotates refresh tokens: refresh one session at a time
+	// onSignOut is called with the access token of a session that ends (sign-out, revoked
+	// token); the search API drops its cached permissions (ADR-5).
+	onSignOut func(token string)
 }
 
 func newAuth(cfg authConfig, log *slog.Logger, store *session.Store, secret []byte) (*auth, error) {
@@ -272,6 +275,7 @@ func (a *auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if sess, err := a.store.Get(c.Value); err == nil {
 			a.revoke(r.Context(), sess.AccessToken)
+			a.signedOut(sess.AccessToken)
 		}
 		if err := a.store.Delete(c.Value); err != nil {
 			a.log.Error("logout: delete session", "err", err)
@@ -420,6 +424,7 @@ func (a *auth) handleMe(w http.ResponseWriter, r *http.Request) {
 	s := sessionFrom(r.Context())
 	user, err := a.fetchUser(r.Context(), s.Session.AccessToken)
 	if errors.Is(err, errUnauthorized) {
+		a.signedOut(s.Session.AccessToken)
 		_ = a.store.Delete(s.ID)
 		a.clearCookie(w, sessionCookie, cookiePath)
 		unauthenticated(w)
@@ -437,6 +442,12 @@ func (a *auth) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.JSON(w, http.StatusOK, user)
+}
+
+func (a *auth) signedOut(token string) {
+	if a.onSignOut != nil && token != "" {
+		a.onSignOut(token)
+	}
 }
 
 // ---- GitLab REST -----------------------------------------------------------------

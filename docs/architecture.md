@@ -117,7 +117,8 @@ holds every repo, and filtering happens in `internal/authz` + `internal/search` 
 leaves the API or MCP server.
 
 1. **Identity.** The API takes the user's GitLab OAuth access token from the server-side session.
-   MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` (stdio mode: `GITLAB_TOKEN`).
+   `/app/api/search` and `/app/api/file` also accept `Authorization: Bearer <GitLab token>`
+   (scripts, `tools/verify-search.sh`; no cookie, so no CSRF exposure; GIT-12). MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` (stdio mode: `GITLAB_TOKEN`).
    `GET /api/v4/user` with that token: `401` means unauthenticated. That covers blocked users,
    whose PAT GitLab rejects (see [knowledge/pitfalls/blocked-user-auth.md](../knowledge/pitfalls/blocked-user-auth.md)),
    and revoked or expired tokens. There is **no anonymous search**: no session means `401`.
@@ -141,6 +142,11 @@ leaves the API or MCP server.
    fetched from GitLab **with the user's token**, so GitLab enforces it a second time.
 6. **One code path.** `api` and `mcp` both call `internal/search` and `internal/authz`; neither has
    its own permission logic. GIT-12 owns these packages, and GIT-13 reuses them.
+7. **Contract and checks.** HTTP contract: [openapi.yaml](openapi.yaml). Unit tests run against a fake
+   GitLab that encodes the GIT-5 access matrix (`internal/gitlab/gitlabtest`) and a real Zoekt index
+   of the fixture files (`internal/search/searchtest`); MCP tests can reuse both.
+   `tools/verify-search.sh` checks the whole chain (indexer, Zoekt, API) against the local GitLab
+   with every fixture user's own PAT.
 
 ## ADR-6 Indexing and how hooks reach the indexer
 
@@ -175,7 +181,9 @@ leaves the API or MCP server.
 - **Shard metadata (contract with GIT-12, owner GIT-9):** Zoekt repo `ID` = project ID, `Name` =
   `path_with_namespace`, `Branches` = `[{Name: default_branch, Version: <commit SHA>}]`, and
   `RawConfig` holds `project_id`, `path_with_namespace`, `visibility`, `repository_access_level`,
-  `default_branch`, `web_url`, `archived` (always `0`). `URL` = `web_url`;
+  `default_branch`, `web_url`, `archived` (always `0`), `shard_schema` (bumped when shard
+  contents change in a way the SHA does not show, which forces one rebuild; `2` since GIT-12: every
+  document is on the default branch, so results carry the branch name and commit SHA). `URL` = `web_url`;
   `FileURLTemplate` / `CommitURLTemplate` / `LineFragmentTemplate` render
   `<web_url>/-/blob/<sha>/<path>#L<n>` and `<web_url>/-/commit/<sha>` (Zoekt fills `RepoURLs` and
   `LineFragments` in search results). **Metadata is never used for permission decisions**; those

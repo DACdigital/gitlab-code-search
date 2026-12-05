@@ -134,3 +134,78 @@ func TestNewRejectsBadURL(t *testing.T) {
 		}
 	}
 }
+
+// userGitLab checks the Bearer header and serves filtered project lists, a project and a raw file.
+func userGitLab(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer user-tok":
+		case "Bearer scope-tok":
+			http.Error(w, `{"error":"insufficient_scope"}`, http.StatusForbidden)
+			return
+		default:
+			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("PRIVATE-TOKEN") != "" {
+			t.Error("user client must not send PRIVATE-TOKEN")
+		}
+		switch {
+		case r.URL.Path == "/api/v4/projects":
+			if r.URL.Query().Get("min_access_level") != "20" || r.URL.Query().Get("pagination") != "keyset" {
+				http.Error(w, "missing filter", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]Project{{ID: 3, PathWithNamespace: "acme/private-alpha", RepositoryAccessLevel: "enabled"}})
+		case r.URL.EscapedPath() == "/api/v4/projects/acme%2Fprivate-alpha":
+			_ = json.NewEncoder(w).Encode(Project{ID: 3, PathWithNamespace: "acme/private-alpha", DefaultBranch: "master"})
+		case r.URL.EscapedPath() == "/api/v4/projects/3/repository/files/go%2Fmain.go/raw":
+			if r.URL.Query().Get("ref") != "feature/x" {
+				http.Error(w, "want ref", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte("0123456789"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestUserClient(t *testing.T) {
+	srv := userGitLab(t)
+	defer srv.Close()
+	ctx := context.Background()
+	c, err := NewUser(srv.URL, "user-tok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := c.ListProjects(ctx, map[string][]string{"min_access_level": {"20"}})
+	if err != nil || len(ps) != 1 || ps[0].ID != 3 {
+		t.Fatalf("ListProjects = %+v, %v", ps, err)
+	}
+	p, err := c.GetProject(ctx, "acme/private-alpha")
+	if err != nil || p.DefaultBranch != "master" {
+		t.Fatalf("GetProject = %+v, %v", p, err)
+	}
+	data, trunc, err := c.RawFile(ctx, 3, "go/main.go", "feature/x", 4)
+	if err != nil || string(data) != "0123" || !trunc {
+		t.Fatalf("RawFile(max 4) = %q, %v, %v", data, trunc, err)
+	}
+	data, trunc, err = c.RawFile(ctx, 3, "go/main.go", "feature/x", 10)
+	if err != nil || string(data) != "0123456789" || trunc {
+		t.Fatalf("RawFile(max 10) = %q, %v, %v", data, trunc, err)
+	}
+	if _, _, err := c.RawFile(ctx, 3, "nope.go", "", 10); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+
+	bad, _ := NewUser(srv.URL, "revoked", nil)
+	if _, err := bad.CurrentUser(ctx); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("want ErrUnauthorized, got %v", err)
+	}
+	scope, _ := NewUser(srv.URL, "scope-tok", nil)
+	if _, err := scope.CurrentUser(ctx); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("want ErrForbidden, got %v", err)
+	}
+}

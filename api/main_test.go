@@ -169,7 +169,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, gl: gl, a: a, mux: newMux(a), store: store, now: time.Now()}
+	sa, err := newSearchAPI(a, gl.srv.URL, time.Minute, "http://127.0.0.1:1", time.Second, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, gl: gl, a: a, mux: newMux(a, sa), store: store, now: time.Now()}
 	a.now = func() time.Time { return h.now }
 	return h
 }
@@ -325,8 +329,8 @@ func TestSignInMeAndSignOut(t *testing.T) {
 		t.Errorf("me leaks a token: %s", rec.Body)
 	}
 	// Other API routes now pass the session check.
-	if rec := h.do("GET", "/app/api/search", []*http.Cookie{sc}); rec.Code != http.StatusNotImplemented {
-		t.Errorf("search with session = %d", rec.Code)
+	if rec := h.do("GET", "/app/api/nope", []*http.Cookie{sc}); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown route with session = %d, want 404", rec.Code)
 	}
 
 	// Cross-origin sign-out is refused.
