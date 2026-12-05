@@ -1,0 +1,4 @@
+:root {
+  --space-4: 12px;
+}
+.hero { padding: var(--space-4); }

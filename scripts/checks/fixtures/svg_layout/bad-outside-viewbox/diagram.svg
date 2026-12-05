@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 400">
+  <!-- Node runs past the right edge of the viewBox (1088 + 160 > 1120). -->
+  <rect x="1088" y="80" width="160" height="72" rx="12"/>
+  <text x="1120" y="110" font-size="16" font-weight="600">Web app</text>
+</svg>
