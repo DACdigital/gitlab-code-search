@@ -1,0 +1,21 @@
+GitLab Code Search {{ .Values.image.tag | default .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+Public URL: {{ .Values.publicUrl }}
+  /             landing page
+  /app          web app (sign in with GitLab)
+  /mcp          MCP server (Authorization: Bearer <GitLab token>)
+  /hooks/gitlab GitLab system hook / webhook target (X-Gitlab-Token = GITLAB_HOOK_SECRET)
+{{- if not .Values.ingress.enabled }}
+
+The Ingress is disabled. To try it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "gcs.fullname" . }}-{{ ternary "proxy" "landing" .Values.proxy.enabled }} 8080:8080
+{{- end }}
+
+GitLab setup:
+  1. OAuth application redirect URI: {{ .Values.publicUrl | trimSuffix "/" }}/app/api/auth/callback
+  2. System hook URL: {{ .Values.publicUrl | trimSuffix "/" }}/hooks/gitlab
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.gitlabIndexerToken) }}
+
+WARNING: secrets.gitlabIndexerToken is empty, so the indexer will not resync. Search returns nothing
+until you set it (or add GITLAB_INDEXER_TOKEN to secrets.existingSecret).
+{{- end }}

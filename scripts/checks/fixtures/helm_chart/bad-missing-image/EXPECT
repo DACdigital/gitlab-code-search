@@ -1,0 +1,1 @@
+compose builds image 'zoekt-webserver' but the chart never deploys it

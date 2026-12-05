@@ -1,0 +1,8 @@
+# Minimal install used by `make helm-check` (tools/verify-helm.sh). Dummy values only, no secrets.
+publicUrl: https://search.example.com
+gitlab:
+  url: https://gitlab.example.com
+secrets:
+  oauthClientId: dummy-client-id
+  oauthClientSecret: dummy-client-secret
+  sessionSecret: dummy-session-secret
