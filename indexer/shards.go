@@ -24,6 +24,11 @@ const (
 	metaDefaultBranch     = "default_branch"
 	metaWebURL            = "web_url"
 	metaArchived          = "archived"
+	// metaShardSchema changes whenever shard contents change in a way the SHA does not show.
+	// Zoekt sees a metadata change and the next resync rebuilds the shard.
+	// 2 (GIT-12): documents carry the default branch, so results have Branches and Version.
+	metaShardSchema = "shard_schema"
+	shardSchema     = "2"
 )
 
 // repoDescription is the Zoekt repository metadata for project p at commit sha.
@@ -48,6 +53,7 @@ func repoDescription(p gitlab.Project, sha string) zoekt.Repository {
 			metaDefaultBranch:     p.DefaultBranch,
 			metaWebURL:            web,
 			metaArchived:          "0", // archived projects are never indexed
+			metaShardSchema:       shardSchema,
 		},
 	}
 }
@@ -71,6 +77,9 @@ func buildOptions(shardDir string, repo zoekt.Repository, sizeMax int) index.Opt
 func buildShards(ctx context.Context, shardDir string, repo zoekt.Repository, snap *Snapshot, sizeMax int) (files, skipped int, err error) {
 	opts := buildOptions(shardDir, repo, sizeMax)
 	b, err := index.NewBuilder(opts)
+	// Every document belongs to the one indexed branch; without this Zoekt returns matches
+	// with no branch and no commit (GIT-12).
+	branches := []string{repo.Branches[0].Name}
 	if err != nil {
 		return 0, 0, err
 	}
@@ -82,13 +91,13 @@ func buildShards(ctx context.Context, shardDir string, repo zoekt.Repository, sn
 		if f.Size > int64(sizeMax) {
 			skipped++
 			// Keep the file name searchable, like zoekt does for large files.
-			return b.Add(index.Document{Name: f.Path, SkipReason: index.SkipReasonTooLarge})
+			return b.Add(index.Document{Name: f.Path, SkipReason: index.SkipReasonTooLarge, Branches: branches})
 		}
 		content, err := f.Read()
 		if err != nil {
 			return fmt.Errorf("read %s: %w", f.Path, err)
 		}
-		return b.Add(index.Document{Name: f.Path, Content: content})
+		return b.Add(index.Document{Name: f.Path, Content: content, Branches: branches})
 	})
 	if err != nil {
 		b.Abort()

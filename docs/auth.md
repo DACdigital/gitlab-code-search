@@ -40,6 +40,9 @@ need to verify an ID token. `openid` stays in the default scopes for GitLab's OI
 | `GET /app/api/me` | session | `200 {"id","username","name","avatar_url","web_url","is_admin"}` |
 | any other `/app/api/*` | session | `401 {"error":"unauthenticated"}` without a session |
 
+Search routes (`/app/api/search`, `/app/api/file`, GIT-12) also accept `Authorization: Bearer <GitLab token>`
+instead of the cookie; see `docs/openapi.yaml`. A token GitLab rejects there ends the session too.
+
 `/app/api/me` asks GitLab on every call. A revoked token or a blocked user ends the session with
 `401`. A GitLab outage returns `503` and keeps the session.
 
