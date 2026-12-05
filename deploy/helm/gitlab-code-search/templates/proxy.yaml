@@ -1,0 +1,57 @@
+{{- if .Values.proxy.enabled }}
+{{- /* Reverse proxy (Caddy) on :8080: the Ingress backend; routing from the <fullname>-proxy ConfigMap. */ -}}
+{{- $c := .Values.proxy }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gcs.fullname" . }}-proxy
+  labels:
+    {{- include "gcs.componentLabels" (list . "proxy") | nindent 4 }}
+spec:
+  replicas: {{ $c.replicas }}
+  selector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list . "proxy") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "gcs.podMeta" (list . "proxy") | nindent 6 }}
+    spec:
+      {{- include "gcs.podSpecCommon" (list . $c) | nindent 6 }}
+      containers:
+        - name: proxy
+          {{- include "gcs.containerCommon" (list . $c) | nindent 10 }}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+          # Ready = "/" answers through landing. Alive = Caddy accepts connections (an upstream
+          # outage must not restart the proxy).
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+          livenessProbe:
+            tcpSocket: {port: http}
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+          startupProbe:
+            tcpSocket: {port: http}
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: caddyfile, mountPath: /etc/caddy/Caddyfile, subPath: Caddyfile, readOnly: true}
+      volumes:
+        {{- include "gcs.tmpVolume" . | nindent 8 }}
+        - name: caddyfile
+          configMap:
+            name: {{ include "gcs.fullname" . }}-proxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gcs.fullname" . }}-proxy
+  labels:
+    {{- include "gcs.componentLabels" (list . "proxy") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gcs.selectorLabels" (list . "proxy") | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http, protocol: TCP}
+{{- end }}

@@ -1,0 +1,74 @@
+{{- if .Values.ingress.enabled }}
+{{- $p := include "gcs.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $p }}
+  labels:
+    {{- include "gcs.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- with .Values.ingress.host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- if .Values.proxy.enabled }}
+          # Everything goes to the proxy, which routes like compose (ADR-4).
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{$p}}-proxy
+                port:
+                  number: 8080
+          {{- else }}
+          # ADR-4 routing without the proxy; longest prefix wins, prefixes are not stripped.
+          - path: /app/api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{$p}}-api
+                port:
+                  number: 8080
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{$p}}-mcp
+                port:
+                  number: 8082
+          - path: /hooks/gitlab
+            pathType: Exact
+            backend:
+              service:
+                name: {{$p}}-indexer
+                port:
+                  number: 8081
+          - path: /app
+            pathType: Prefix
+            backend:
+              service:
+                name: {{$p}}-web
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{$p}}-landing
+                port:
+                  number: 8080
+          {{- end }}
+{{- end }}

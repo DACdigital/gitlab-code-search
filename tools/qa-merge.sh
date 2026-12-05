@@ -10,6 +10,11 @@ T="$(cat "${GITLAB_TOKEN_FILE:?set GITLAB_TOKEN_FILE}")"
 P="${GITLAB_API:-http://gitlab.example.com/api/v4}/projects/factory%2Fgitlab-code-search"
 api() { curl -sf -H "PRIVATE-TOKEN: $T" "$@"; }
 mr="$(api "$P/merge_requests/$MR?with_merge_status_recheck=true")"
+# GitLab computes mergeability asynchronously: unchecked/checking/preparing are transient, not a verdict (GIT-17).
+for _ in $(seq 12); do
+  case "$(jq -r .detailed_merge_status <<<"$mr")" in unchecked|checking|preparing|approvals_syncing) sleep 5
+    mr="$(api "$P/merge_requests/$MR")" ;; *) break ;; esac
+done
 state="$(jq -r .state <<<"$mr")"
 if [ "$state" = opened ]; then
   [ "$(jq -r .sha <<<"$mr")" = "$SHA" ] || { echo "FAIL MR head moved since review"; exit 1; }
@@ -29,4 +34,11 @@ echo "ok   develop pipeline success"
 git fetch -q origin; prev="$(git rev-parse --abbrev-ref HEAD)"; git checkout -q --detach "$mc"
 trap 'git checkout -q "$prev"' EXIT
 make check | tail -1
+# Tokens of this issue still active (knowledge/decisions/credentials.md): the author revokes them
+# before the issue closes. Listed, not revoked: the author may still need one for a follow-up.
+n="$(jq -r .source_branch <<<"$mr" | grep -oE 'GIT-[0-9]+' | head -1 || true)"
+if [ -n "$n" ]; then
+  left="$(api "${GITLAB_API:-http://gitlab.example.com/api/v4}/personal_access_tokens?state=active&search=$n-&per_page=100" | jq -r --arg n "$n-" '[.[].name | select(startswith($n))] | join(" ")')"
+  [ -z "$left" ] || echo "WARN active tokens for $n: $left: the author must revoke them before the issue closes"
+fi
 echo "qa-merge: OK"

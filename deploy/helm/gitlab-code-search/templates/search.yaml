@@ -1,0 +1,90 @@
+{{- /*
+Indexer (:8081, writes shards, receives /hooks/gitlab) and zoekt-webserver (:6070, reads shards)
+in one pod sharing the index volume, so a ReadWriteOnce PVC works. One replica, Recreate.
+*/ -}}
+{{- $c := .Values.indexer }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gcs.fullname" . }}-search
+  labels:
+    {{- include "gcs.componentLabels" (list . "search") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "gcs.selectorLabels" (list . "search") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "gcs.podMeta" (list . "search") | nindent 6 }}
+    spec:
+      {{- include "gcs.podSpecCommon" (list . $c) | nindent 6 }}
+      initContainers:
+        # A fresh PVC is empty; zoekt-webserver needs the shard directory before the indexer runs.
+        - name: init-index
+          {{- include "gcs.containerCommon" (list . $c) | nindent 10 }}
+          command: ["/bin/sh", "-c", "mkdir -p /data/index/shards"]
+          volumeMounts:
+            - {name: index, mountPath: /data/index}
+      containers:
+        - name: indexer
+          {{- include "gcs.containerCommon" (list . $c) | nindent 10 }}
+          env:
+            - {name: LISTEN_ADDR, value: ":8081"}
+            - {name: INDEX_DIR, value: /data/index}
+            {{- include "gcs.configEnv" (list . "LOG_LEVEL" "PUBLIC_URL" "GITLAB_URL" "GITLAB_INTERNAL_URL" "INDEXER_RESYNC_INTERVAL" "INDEXER_CONCURRENCY" "INDEXER_MAX_FILE_SIZE") | nindent 12 }}
+            {{- include "gcs.secretEnv" (list . "GITLAB_INDEXER_TOKEN" "gitlabIndexerToken" true) | nindent 12 }}
+            {{- include "gcs.secretEnv" (list . "GITLAB_HOOK_SECRET" "gitlabHookSecret" true) | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8081, protocol: TCP}
+          {{- include "gcs.probes" (list . "/healthz" "http") | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: index, mountPath: /data/index}
+        - name: zoekt-webserver
+          {{- include "gcs.containerCommon" (list . .Values.zoekt) | nindent 10 }}
+          ports:
+            - {name: zoekt, containerPort: 6070, protocol: TCP}
+          {{- include "gcs.probes" (list . "/healthz" "zoekt") | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: index, mountPath: /data/index, readOnly: true}
+      volumes:
+        {{- include "gcs.tmpVolume" . | nindent 8 }}
+        - name: index
+          {{- if $c.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $c.persistence.existingClaim | default (printf "%s-index" (include "gcs.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+# Indexer: /hooks/gitlab (routed) plus internal admin endpoints (not routed).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gcs.fullname" . }}-indexer
+  labels:
+    {{- include "gcs.componentLabels" (list . "search") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gcs.selectorLabels" (list . "search") | nindent 4 }}
+  ports:
+    - {name: http, port: 8081, targetPort: http, protocol: TCP}
+---
+# zoekt-webserver: internal only (api and mcp), never routed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gcs.fullname" . }}-zoekt
+  labels:
+    {{- include "gcs.componentLabels" (list . "search") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gcs.selectorLabels" (list . "search") | nindent 4 }}
+  ports:
+    - {name: zoekt, port: 6070, targetPort: zoekt, protocol: TCP}
