@@ -41,7 +41,7 @@ Status of every ADR below: **accepted** (2026-12-05, GIT-6).
 | landing page | `landing/` | static HTML/CSS | Marketing page at `/` | GIT-15 |
 | web app | `web/` | static SPA | Search UI at `/app` | GIT-14 |
 | search API + SSO | `api/` | Go | OAuth2 + PKCE sign-in, sessions, `/app/api/*` | GIT-11, GIT-12 |
-| MCP server | `mcp/` | Go | `search_code`, `get_file` over streamable HTTP at `/mcp` (and stdio) | GIT-13 |
+| MCP server | `mcp/` | Go | `search_code`, `get_file` over streamable HTTP at `/mcp` (and stdio); tools and client setup: [mcp.md](mcp.md) | GIT-13 |
 | indexer / sync | `indexer/` | Go + Zoekt `gitindex` library | Enumerates all GitLab projects, clones, builds Zoekt shards; full resync + hook queue | GIT-9, GIT-10 |
 | Zoekt webserver | `deploy/docker/zoekt.Dockerfile` | `zoekt-webserver` (built from the Go module) | Serves search over the shards (read-only) | GIT-9 |
 | shared Go code | `internal/` | Go | `config`, `httpx`, `gitlab` (REST client, GIT-9; extended by GIT-11/12), `authz` (readable-project set), `search` (Zoekt query + filtering) | per package, see below |
@@ -118,7 +118,7 @@ leaves the API or MCP server.
 
 1. **Identity.** The API takes the user's GitLab OAuth access token from the server-side session.
    `/app/api/search` and `/app/api/file` also accept `Authorization: Bearer <GitLab token>`
-   (scripts, `tools/verify-search.sh`; no cookie, so no CSRF exposure; GIT-12). MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` (stdio mode: `GITLAB_TOKEN`).
+   (scripts, `tools/verify-search.sh`; no cookie, so no CSRF exposure; GIT-12). MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` on every request (stdio mode: `GITLAB_TOKEN`; GIT-13, [mcp.md](mcp.md)).
    `GET /api/v4/user` with that token: `401` means unauthenticated. That covers blocked users,
    whose PAT GitLab rejects (see [knowledge/pitfalls/blocked-user-auth.md](../knowledge/pitfalls/blocked-user-auth.md)),
    and revoked or expired tokens. There is **no anonymous search**: no session means `401`.
