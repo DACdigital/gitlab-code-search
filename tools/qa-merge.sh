@@ -10,6 +10,11 @@ T="$(cat "${GITLAB_TOKEN_FILE:?set GITLAB_TOKEN_FILE}")"
 P="${GITLAB_API:-http://gitlab.example.com/api/v4}/projects/factory%2Fgitlab-code-search"
 api() { curl -sf -H "PRIVATE-TOKEN: $T" "$@"; }
 mr="$(api "$P/merge_requests/$MR?with_merge_status_recheck=true")"
+# GitLab computes mergeability asynchronously: unchecked/checking/preparing are transient, not a verdict (GIT-17).
+for _ in $(seq 12); do
+  case "$(jq -r .detailed_merge_status <<<"$mr")" in unchecked|checking|preparing|approvals_syncing) sleep 5
+    mr="$(api "$P/merge_requests/$MR")" ;; *) break ;; esac
+done
 state="$(jq -r .state <<<"$mr")"
 if [ "$state" = opened ]; then
   [ "$(jq -r .sha <<<"$mr")" = "$SHA" ] || { echo "FAIL MR head moved since review"; exit 1; }
