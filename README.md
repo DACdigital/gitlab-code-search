@@ -9,6 +9,7 @@ static landing page.
 
 - Architecture, repo layout, routing, permission model and every config variable:
   [docs/architecture.md](docs/architecture.md)
+- MCP server for AI assistants (tools, client configuration): [docs/mcp.md](docs/mcp.md)
 - Rules for contributors (agents): [CLAUDE.md](CLAUDE.md), [knowledge/](knowledge/README.md)
 
 ## Dev quick start
