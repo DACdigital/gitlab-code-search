@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MCP client transcript (screenshot S3)</title>
+  <!--
+    Source of landing screenshot S3 (GIT-8 §3.3), captured by landing/scripts/screenshots.mjs.
+    A minimal MCP client chat: dev-alice asks, the assistant calls search_code on the
+    gitlab-code-search server. The tool arguments follow docs/mcp.md; the tool result is the
+    exact text form of mcp/server.go renderSearch() for the same fixture-shaped results the web
+    app screenshots S1/S2 use (web/scripts/screenshots.mjs, GIT-5 access matrix); only the
+    blob URLs are shortened with "…" to fit the frame.
+  -->
+  <link rel="stylesheet" href="../../shared/tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: flex; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-sans); font-size: var(--text-sm); line-height: var(--text-sm-lh); }
+    aside { width: 15rem; flex: none; background: var(--color-bg-subtle); border-right: 1px solid var(--color-border); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+    .app { font-weight: var(--weight-semibold); font-size: var(--text-base); margin-bottom: var(--space-4); }
+    .conv { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--color-fg-muted); }
+    .conv.active { background: var(--color-accent-subtle); color: var(--color-fg); }
+    .servers { margin-top: auto; border-top: 1px solid var(--color-border); padding-top: var(--space-3); color: var(--color-fg-muted); font-size: var(--text-xs); }
+    .servers b { display: block; color: var(--color-fg); font-size: var(--text-sm); margin-top: var(--space-1); }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-success); margin-right: var(--space-2); }
+    main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 3.5rem; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; padding: 0 var(--space-6); font-weight: var(--weight-semibold); }
+    .chat { flex: 1; overflow: hidden; padding: var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); max-width: 60rem; width: 100%; margin: 0 auto; }
+    .msg-user { align-self: flex-end; background: var(--color-accent); color: var(--color-on-accent); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); max-width: 70%; font-size: var(--text-base); line-height: var(--text-base-lh); }
+    .who { font-size: var(--text-xs); color: var(--color-fg-muted); font-weight: var(--weight-semibold); margin-bottom: var(--space-1); }
+    .msg-ai { font-size: var(--text-base); line-height: var(--text-base-lh); }
+    .msg-ai p { margin: 0 0 var(--space-2); }
+    .tool { border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; background: var(--color-surface); }
+    .tool-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); }
+    .tool-head code { font-family: var(--font-mono); font-weight: var(--weight-semibold); }
+    .tool-head .srv { color: var(--color-fg-muted); }
+    .tool-head .ok { margin-left: auto; color: var(--color-success); font-weight: var(--weight-semibold); }
+    .label { font-size: var(--text-xs); color: var(--color-fg-muted); font-weight: var(--weight-semibold); padding: var(--space-2) var(--space-4) 0; }
+    pre { margin: 0; padding: var(--space-1) var(--space-4) var(--space-3); font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.15rem; white-space: pre; overflow: hidden; color: var(--color-fg); }
+    pre.args { border-bottom: 1px solid var(--color-border); }
+    .path { color: var(--color-accent); }
+    .ln { color: var(--color-fg-muted); }
+    ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
+    li code { font-family: var(--font-mono); font-size: var(--text-sm); background: var(--color-bg-inset); padding: 0 var(--space-1); border-radius: var(--radius-sm); }
+    .composer { margin: 0 auto var(--space-5); max-width: 60rem; width: calc(100% - 2 * var(--space-6)); border: 1px solid var(--color-border-strong); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); color: var(--color-fg-muted); }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="app">Assistant</div>
+    <div class="conv active">HTTP handlers in Go</div>
+    <div class="conv">Release checklist</div>
+    <div class="conv">Flaky test in CI</div>
+    <div class="servers">MCP servers<b><span class="dot"></span>gitlab-code-search</b>signed in as dev-alice</div>
+  </aside>
+  <main>
+    <div class="top">HTTP handlers in Go</div>
+    <div class="chat">
+      <div class="msg-user">Where do we define HTTP handlers in our Go services?</div>
+      <div class="msg-ai">
+        <div class="who">Assistant</div>
+        <p>I'll search the code in your GitLab projects for handler functions.</p>
+        <div class="tool">
+          <div class="tool-head"><code>search_code</code><span class="srv">gitlab-code-search</span><span class="ok">Done</span></div>
+          <div class="label">Arguments</div>
+<pre class="args">{ "query": "func\\s+\\w+Handler", "regex": true, "language": ["Go"] }</pre>
+          <div class="label">Result</div>
+<pre>Page 1: 5 file(s)
+
+<span class="path">acme/private-alpha:go/server/routes.go</span> (project_id 10, master@50539cab4e1f) http://gitlab.test/acme/private-alpha/-/blob/…/routes.go
+  <span class="ln">24:</span> func healthHandler(w http.ResponseWriter, r *http.Request) {
+  <span class="ln">31:</span> func searchHandler(w http.ResponseWriter, r *http.Request) {
+  <span class="ln">58:</span> func fileHandler(w http.ResponseWriter, r *http.Request) {
+  <span class="ln">91:</span> func metricsHandler(w http.ResponseWriter, _ *http.Request) {
+
+<span class="path">acme/private-alpha:go/server/auth.go</span> (project_id 10, master@50539cab4e1f) http://gitlab.test/acme/private-alpha/-/blob/…/auth.go
+  <span class="ln">17:</span> func loginHandler(w http.ResponseWriter, r *http.Request) {
+  <span class="ln">42:</span> func callbackHandler(w http.ResponseWriter, r *http.Request) {
+
+<span class="path">acme/internal-beta:go/api/webhook.go</span> (project_id 11, master@9c1e2f0a7b3d) http://gitlab.test/acme/internal-beta/-/blob/…/webhook.go
+  <span class="ln">12:</span> func pushHandler(ctx context.Context, ev *PushEvent) error {
+  <span class="ln">36:</span> func mergeRequestHandler(ctx context.Context, ev *MergeRequestEvent) error {
+
+<span class="path">acme/internal-beta:go/api/router.go</span> (project_id 11, master@9c1e2f0a7b3d) http://gitlab.test/acme/internal-beta/-/blob/…/router.go
+  <span class="ln">8:</span> func notFoundHandler(w http.ResponseWriter, r *http.Request) {
+
+<span class="path">acme/public-gamma:go/cmd/serve.go</span> (project_id 12, master@e4d2c1b0a9f8) http://gitlab.test/acme/public-gamma/-/blob/…/serve.go
+  <span class="ln">40:</span> func staticHandler(root string) http.HandlerFunc {
+  <span class="ln">55:</span> func redirectHandler(target string) http.HandlerFunc {</pre>
+        </div>
+      </div>
+      <div class="msg-ai">
+        <p>The HTTP handlers live in three projects:</p>
+        <ul>
+          <li><code>acme/private-alpha</code>: the API routes in <code>go/server/routes.go</code> (lines 24–91) and sign-in in <code>go/server/auth.go</code> (lines 17, 42).</li>
+          <li><code>acme/internal-beta</code>: webhook handlers in <code>go/api/webhook.go</code> and the 404 handler in <code>go/api/router.go:8</code>.</li>
+          <li><code>acme/public-gamma</code>: static file and redirect handlers in <code>go/cmd/serve.go</code>.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="composer">Reply to Assistant…</div>
+  </main>
+</body>
+</html>

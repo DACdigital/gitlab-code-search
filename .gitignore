@@ -6,3 +6,4 @@ __pycache__/
 node_modules/
 dist/
 e2e/report/
+landing/screenshots/out/
