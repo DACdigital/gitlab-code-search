@@ -23,7 +23,9 @@ export default defineConfig({
     baseURL: env.baseURL,
     viewport: { width: 1280, height: 900 },
     screenshot: "on",
-    trace: "retain-on-failure",
+    // No traces: they record request headers and typed passwords, so the report could not be
+    // shared. run.sh fails if any secret value ends up in e2e/report/ (scan-report.mjs).
+    trace: "off",
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
   },

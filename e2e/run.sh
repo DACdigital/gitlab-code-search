@@ -42,6 +42,8 @@ npx playwright install chromium >/dev/null || { echo "e2e: playwright install fa
 # shellcheck disable=SC2086
 npx playwright test ${E2E_ARGS:-}; suite=$?
 node summary.mjs report/results.json "$smoke" > report/summary.md && cat report/summary.md
+# The report is meant to be attached to issues: it must not contain any secret value.
+node scan-report.mjs report || suite=1
 echo
 echo "report: e2e/report/html/index.html (npx playwright show-report e2e/report/html), e2e/report/junit.xml"
 if [ $smoke -ne 0 ] || [ $suite -ne 0 ]; then echo "e2e: FAILED"; exit 1; fi
