@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+.env
+/bin/
+/.cache/
+node_modules/
+dist/
+e2e/report/

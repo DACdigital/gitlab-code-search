@@ -1,0 +1,39 @@
+# Reverse proxy: the only public entry point (ADR-4 in docs/architecture.md).
+# Prefixes are not stripped: api serves /app/api/*, mcp serves /mcp, indexer serves /hooks/gitlab.
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode gzip
+
+	handle /app/api/* {
+		reverse_proxy api:8080
+	}
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy mcp:8082
+	}
+	handle /hooks/gitlab {
+		reverse_proxy indexer:8081
+	}
+	redir /app /app/ 308
+	handle_path /app/* {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+	handle {
+		root * /srv/landing
+		try_files {path} {path}/ /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+}

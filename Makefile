@@ -1,5 +1,22 @@
-# Harness entry points (GIT-24). See knowledge/procedures/adding-a-check.md.
-.PHONY: check check-fast test-checks hooks
+# Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
+# Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
+# pinned Docker images, so `make build test lint` works with only Docker + Node installed.
+.PHONY: check check-fast test-checks hooks build build-go build-web test lint fmt up down logs ps e2e clean
+
+GO_IMAGE    := golang:1.27.4-alpine3.24
+NODE_IMAGE  := node:24.23.0-alpine3.25
+CADDY_IMAGE := caddy:2.11.9-alpine
+SERVICES    := indexer api mcp
+
+# Use a local toolchain if there is one, otherwise a container (cache in .cache/, gitignored).
+DOCKER_RUN = docker run --rm -u $$(id -u):$$(id -g) -v "$(CURDIR)":/src -w /src \
+	-e HOME=/tmp -e GOCACHE=/src/.cache/go/build -e GOMODCACHE=/src/.cache/go/mod -e GOFLAGS=-buildvcs=false
+GO    ?= $(if $(shell command -v go 2>/dev/null),go,$(DOCKER_RUN) $(GO_IMAGE) go)
+GOFMT ?= $(if $(shell command -v gofmt 2>/dev/null),gofmt,$(DOCKER_RUN) $(GO_IMAGE) gofmt)
+NODE  ?= $(if $(shell command -v node 2>/dev/null),node,$(DOCKER_RUN) $(NODE_IMAGE) node)
+
+ENV_FILE := $(if $(wildcard .env),.env,.env.example)
+COMPOSE  := docker compose --env-file $(ENV_FILE) -f deploy/compose/docker-compose.yml
 
 ## Every harness check plus the fixture self-test. Must be green before every push, MR and QA review.
 check:
@@ -16,3 +33,53 @@ test-checks:
 ## Install the git hooks (run once after cloning).
 hooks:
 	@bash scripts/install-hooks.sh
+
+## Build Go binaries (bin/) and the static web app and landing page (web/dist, landing/dist).
+build: build-go build-web
+
+build-go:
+	@mkdir -p bin .cache
+	@for s in $(SERVICES); do echo "go build ./$$s -> bin/$$s"; \
+	  CGO_ENABLED=0 $(GO) build -trimpath -o bin/$$s ./$$s || exit 1; done
+
+build-web:
+	@$(NODE) landing/build.mjs
+	@$(NODE) web/build.mjs
+
+## Unit tests.
+test:
+	@mkdir -p .cache
+	$(GO) test ./...
+
+## Static checks: gofmt, go vet, compose file, Caddyfile.
+lint:
+	@mkdir -p .cache
+	@out="$$($(GOFMT) -l indexer api mcp internal)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi; echo "gofmt: ok"
+	$(GO) vet ./...
+	@$(COMPOSE) config -q && echo "compose config: ok"
+	@docker run --rm -v "$(CURDIR)/deploy/compose/Caddyfile":/etc/caddy/Caddyfile:ro $(CADDY_IMAGE) \
+	  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+## Format Go code in place.
+fmt:
+	$(GOFMT) -w indexer api mcp internal
+
+## Start the dev stack (proxy on HTTP_BIND:HTTP_PORT, default 127.0.0.1:8080).
+up: build-web
+	$(COMPOSE) up -d --build --wait
+
+down:
+	$(COMPOSE) down
+
+logs:
+	$(COMPOSE) logs -f --tail=100
+
+ps:
+	$(COMPOSE) ps
+
+## End-to-end tests against the running stack (route smoke test now; Playwright from GIT-18).
+e2e:
+	@ENV_FILE=$(ENV_FILE) bash e2e/run.sh
+
+clean:
+	rm -rf bin web/dist landing/dist
