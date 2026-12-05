@@ -1,0 +1,2 @@
+/* var(--not-a-real-token) inside a comment is ignored */
+.card { --_pad: var(--space-4); padding: var(--_pad); color: var(--color-fg); }

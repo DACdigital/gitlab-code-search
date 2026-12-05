@@ -1,0 +1,15 @@
+# GitLab Runner for CI on this VM (GIT-24). Docker executor, instance runner `factory-docker`, tag `docker`.
+# Runbook: knowledge/procedures/ci-runner.md. The config (with the runner token) lives OUTSIDE the
+# repo in ~/.local/share/gitlab-runner/config.toml (mode 0600); never commit it.
+name: gitlab-runner
+services:
+  gitlab-runner:
+    image: gitlab/gitlab-runner:alpine-v19.6.0
+    container_name: gitlab-runner
+    restart: always
+    extra_hosts:
+      # No MagicDNS inside containers: map the GitLab host name to its Tailscale IP.
+      - "gitlab.example.com:192.0.2.10"
+    volumes:
+      - ${HOME}/.local/share/gitlab-runner:/etc/gitlab-runner
+      - /var/run/docker.sock:/var/run/docker.sock
