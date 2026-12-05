@@ -268,6 +268,9 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 	if err != nil {
 		return outFailed, 0, 0, err
 	}
+	if snap.Close != nil {
+		defer snap.Close()
+	}
 	if snap.SHA != br.Commit.ID { // pushed between the API call and the clone
 		repo = repoDescription(p, snap.SHA)
 	}

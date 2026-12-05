@@ -161,9 +161,12 @@ leaves the API or MCP server.
   - For every other project it reads the default branch SHA (`GET /projects/:id/repository/branches/:b`)
     and compares SHA, metadata and build options with the shard on disk (Zoekt `IndexState`).
     Equal → skip. Otherwise → reindex.
-  - **Fetch:** depth-1, single-branch `go-git` clone **into memory** over HTTP on
+  - **Fetch:** depth-1, single-branch `go-git` clone over HTTP on
     `GITLAB_INTERNAL_URL/<path_with_namespace>.git`, token as basic auth (`oauth2:<token>`, a
-    header). No clone is kept on disk and no `git` binary is needed.
+    header), no `git` binary. Each clone goes to its own temporary directory in
+    `$INDEX_DIR/clones` with a 64 MiB object cache and is deleted right after indexing
+    (leftovers are removed at start). A clone in memory needed several times the packed size,
+    and a 1 GB repository OOM-killed the indexer at its 2 GiB limit.
   - **Build:** Zoekt `index.Builder` (same module version as `zoekt-webserver`, enforced by
     `scripts/checks/zoekt_version.py`). Files over `INDEXER_MAX_FILE_SIZE` are not read and are
     kept as name-only entries; binary files are skipped by Zoekt; symlinks and submodules are
@@ -273,7 +276,7 @@ leaves the API or MCP server.
 | `SEARCH_MAX_MATCHES` | api, mcp | `500` | Maximum matches returned per query |
 | `MCP_TRANSPORT` | mcp | `http` | `http` (streamable HTTP at `/mcp`) or `stdio` |
 | `LISTEN_ADDR` *(internal)* | each Go service | `:8080` api, `:8081` indexer, `:8082` mcp | Set by compose and Helm |
-| `INDEX_DIR` *(internal)* | indexer | `/data/index` | Shards in `$INDEX_DIR/shards` (persistent volume; clones stay in memory) |
+| `INDEX_DIR` *(internal)* | indexer | `/data/index` | Shards in `$INDEX_DIR/shards` (persistent volume); temporary clones in `$INDEX_DIR/clones`, emptied at start |
 | `SESSION_STORE_PATH` *(internal)* | api | `/data/sessions/sessions.db` | Session database file |
 | `GITLAB_TOKEN` *(stdio only)* | mcp | — (secret) | The user's own token in `MCP_TRANSPORT=stdio` mode |
 

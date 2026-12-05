@@ -114,3 +114,44 @@ func TestScrub(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With cloneDir the clone lives on disk while the snapshot is in use and is gone after Close,
+// also when the clone fails.
+func TestGitFetcherCloneDir(t *testing.T) {
+	src := makeRepo(t, map[string]string{"README.md": "MARKER\n"}, true)
+	cloneDir := t.TempDir()
+	f := gitFetcher{cloneDir: cloneDir, noShallow: true}
+	snap, err := f.Fetch(context.Background(), "file://"+src, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(cloneDir); len(entries) != 1 {
+		t.Fatalf("clone dir entries %d, want 1", len(entries))
+	}
+	var got []string
+	if err := snap.Walk(func(f File) error {
+		b, err := f.Read()
+		if err != nil {
+			return err
+		}
+		got = append(got, f.Path+":"+string(b))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "README.md:MARKER\n" {
+		t.Fatalf("files %v", got)
+	}
+	snap.Close()
+	if entries, _ := os.ReadDir(cloneDir); len(entries) != 0 {
+		t.Fatalf("clone dir not cleaned: %d entries", len(entries))
+	}
+
+	empty := makeRepo(t, nil, false)
+	if _, err := f.Fetch(context.Background(), "file://"+empty, "master"); !errors.Is(err, errEmptyRepo) {
+		t.Fatalf("want errEmptyRepo, got %v", err)
+	}
+	if entries, _ := os.ReadDir(cloneDir); len(entries) != 0 {
+		t.Fatalf("clone dir not cleaned after a failed clone: %d entries", len(entries))
+	}
+}

@@ -70,7 +70,7 @@ flowchart LR
 | **web** | Search UI at `/app` (Preact SPA): search box, regex and case toggles, repository/language/path filters, results grouped by repository with links to GitLab. |
 | **api** (Go) | GitLab sign-in (OAuth 2 + PKCE), server-side encrypted sessions, `/app/api/search` and `/app/api/file` ([OpenAPI](docs/openapi.yaml)). |
 | **mcp** (Go) | MCP server at `/mcp` with the tools `search_code` and `get_file`. Authenticates each request with the caller's GitLab token. |
-| **indexer** (Go) | Lists every GitLab project with an admin token, clones default branches in memory and writes [Zoekt](https://github.com/sourcegraph/zoekt) shards. It also receives GitLab hooks and resyncs single projects through a deduplicating queue. |
+| **indexer** (Go) | Lists every GitLab project with an admin token, clones default branches (depth 1, to a temporary directory on the index volume) and writes [Zoekt](https://github.com/sourcegraph/zoekt) shards. It also receives GitLab hooks and resyncs single projects through a deduplicating queue. |
 | **zoekt-webserver** | Trigram search over the shards (read-only). |
 
 **How permissions work.** The index holds every repository and has no ACLs. On each search, api or
