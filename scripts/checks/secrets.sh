@@ -53,8 +53,18 @@ run() {
 tree_dir() {
   if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     TREE="$(mktemp -d)"  # no trap here: this runs in $(...), the caller removes it
-    (cd "$ROOT" && git -c core.quotePath=off ls-files -z -co --exclude-standard \
-      | tar --null --ignore-failed-read -T - -cf - 2>/dev/null) | tar -xf - -C "$TREE"
+    # Plain cp, not tar: the CI image has BusyBox tar, which ignores GNU flags and copied nothing
+    # ("tar: short read"), so the scan silently passed (GIT-11). Count the copies and fail loudly.
+    local f n=0 want=0
+    while IFS= read -r -d '' f; do
+      [ -f "$ROOT/$f" ] || continue   # tracked but deleted in the working tree
+      want=$((want + 1))
+      mkdir -p "$TREE/$(dirname "$f")" && cp -p "$ROOT/$f" "$TREE/$f" && n=$((n + 1))
+    done < <(git -C "$ROOT" -c core.quotePath=off ls-files -z -co --exclude-standard)
+    if [ "$n" -ne "$want" ]; then
+      echo "secrets.sh: copied $n of $want working-tree files; refusing to scan a partial tree" >&2
+      rm -rf "$TREE"; return 1
+    fi
     echo "$TREE"
   else
     echo "$ROOT"
@@ -65,7 +75,7 @@ case "$MODE" in
   staged)
     run "staged changes" gl "$ROOT" git --staged "${COMMON[@]}" ;;
   all)
-    TREE_DIR="$(tree_dir)"
+    TREE_DIR="$(tree_dir)" || { echo "FAIL secrets: could not copy the working tree to scan it"; exit 1; }
     [ "$TREE_DIR" != "$ROOT" ] && trap 'rm -rf "$TREE_DIR"' EXIT
     run "working tree" gl "$TREE_DIR" dir "${COMMON[@]}" --max-target-megabytes 5
     if [ -d "$ROOT/.git" ]; then
