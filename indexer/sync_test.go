@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,20 @@ func (f *fakeAPI) GetBranch(_ context.Context, id int, branch string) (*gitlab.B
 	b := &gitlab.Branch{Name: branch}
 	b.Commit.ID = sha
 	return b, nil
+}
+
+func (f *fakeAPI) GetProject(_ context.Context, idOrPath string) (*gitlab.Project, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	for _, p := range f.projects {
+		if strconv.Itoa(p.ID) == idOrPath || p.PathWithNamespace == idOrPath {
+			return &p, nil
+		}
+	}
+	return nil, gitlab.ErrNotFound
 }
 
 // fakeFetcher serves file trees keyed by clone URL and counts fetches.

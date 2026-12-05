@@ -189,17 +189,42 @@ leaves the API or MCP server.
   `LineFragments` in search results). **Metadata is never used for permission decisions**; those
   always come from GitLab per user (ADR-5).
 - **Hooks** (GIT-10): GitLab → `POST ${PUBLIC_URL}/hooks/gitlab` → proxy → `indexer:8081/hooks/gitlab`.
-  - Register it as a **system hook** (push, tag push, repository update, project
-    create/destroy/rename/transfer/update). Per-project push webhooks to the same URL are the
-    fallback.
+  - Register it as a **system hook** (push, tag push, repository update; GitLab always sends
+    project create/destroy/rename/transfer/update to system hooks) with
+    `service register-hook` (README). It is idempotent: it updates the hook with the same URL.
+    A per-project push webhook to the same URL (`register-hook -project`) is the fallback.
   - The indexer compares `X-Gitlab-Token` with `GITLAB_HOOK_SECRET` in constant time:
-    missing secret → `503`, wrong token → `401`, otherwise `202`.
-  - It queues by project ID: idempotent, no concurrent reindex of the same repo, retries with
-    backoff. Full resync stays the safety net.
+    missing secret → `503`, wrong token → `401`, body not JSON → `400`, over 5 MiB → `413`,
+    otherwise `202` with the action taken (`sync`, `resync` or `ignore`). It never waits for
+    indexing.
+  - **Event → action:** push to the default branch, `repository_update`, `project_create`,
+    `project_destroy`, `project_rename`, `project_transfer`, `project_update` → **sync that
+    project**. Push to another branch and `tag_push` → ignored (only the default branch is
+    indexed). `group_rename`, `group_destroy`, `user_rename` → full resync (many paths change and
+    the payload does not list them). Anything else → ignored.
+  - **Project sync** (`Syncer.SyncOne`) reads the project's current state from GitLab
+    (`GET /projects/:id`), so every event takes the same path. 404, archived, marked for
+    deletion, empty or otherwise excluded → its shards are removed. Otherwise it is indexed as in
+    the full resync: unchanged SHA, metadata and options → nothing is fetched; a new SHA,
+    visibility or default branch → reindexed; a rename or transfer → written under the new name,
+    and the old shard is removed. GitLab CE's delayed deletion renames the project to
+    `…-deletion_scheduled-<id>`, which fires `project_rename`, so a deleted project leaves search
+    results within seconds.
+  - **Queue** (`indexer/queue.go`), keyed by project ID, `INDEXER_CONCURRENCY` workers. An event
+    for a project that is already queued is coalesced. An event for a project that is running
+    queues one more run after it (the newest state wins). The same per-project lock as the full
+    resync means no project is ever indexed twice at the same time. A failed sync is retried
+    with exponential backoff (2 s doubling, capped at 5 min, 8 attempts). A new event during the
+    backoff retries at once. After the last attempt the project is left to the next full resync,
+    which stays the safety net.
+  - **Observability:** `/status` adds `hook_events` (`<event>/<action>` counts) and
+    `hook_queue`. `/metrics` adds `gcs_indexer_hook_events_total{event,action}`,
+    `gcs_indexer_hook_queue{state}` and `gcs_indexer_hook_syncs_total{result}`.
   - GitLab must allow local requests from hooks. It already does here
     ([knowledge/environment/gitlab.md](../knowledge/environment/gitlab.md)).
   - On this VM, the proxy must listen on the Tailscale IP (`HTTP_BIND=192.0.2.10`) so the
     GitLab container can reach it.
+  - End-to-end check against the local GitLab: `tools/verify-hooks.sh`.
 - **Network:** server-to-server calls use `GITLAB_INTERNAL_URL` (defaults to `GITLAB_URL`). Browser
   redirects and result links always use `GITLAB_URL`. MagicDNS names do not resolve inside
   containers here ([knowledge/procedures/ci-runner.md](../knowledge/procedures/ci-runner.md)), so dev

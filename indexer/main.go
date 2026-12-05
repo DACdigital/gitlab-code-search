@@ -1,9 +1,12 @@
 // Command indexer keeps the Zoekt index in sync with GitLab (ADR-6 in docs/architecture.md).
 //
 //	indexer          run the service: full resync at startup, every INDEXER_RESYNC_INTERVAL and
-//	                 on POST /admin/resync; /hooks/gitlab (GIT-10), /healthz, /status, /metrics
+//	                 on POST /admin/resync; /hooks/gitlab queues per-project syncs (GIT-10); /healthz, /status, /metrics
 //	indexer resync   ask the running service for a full resync and wait for its summary
 //	                 (docker compose exec indexer service resync)
+//	indexer register-hook
+//	                 create or update the GitLab system hook (or a project webhook) that points
+//	                 at /hooks/gitlab (GIT-10; see README)
 package main
 
 import (
@@ -30,8 +33,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "resync" {
 		os.Exit(resyncCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "register-hook" {
+		os.Exit(registerHookCLI(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 {
-		fmt.Fprintf(os.Stderr, "unknown command %q; usage: indexer [resync [-addr URL] [-no-wait]]\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "unknown command %q; usage: indexer [resync [-addr URL] [-no-wait] | register-hook -h]\n", os.Args[1])
 		os.Exit(2)
 	}
 	os.Exit(serve())
@@ -70,6 +76,8 @@ func serve() int {
 	defer stop()
 
 	var syncer *Syncer
+	var sink hookSink
+	hooks := &hookStats{c: &hookCounters{}}
 	var adminToken *bool
 	if token == "" {
 		// Degraded, not fatal: the dev stack and the e2e route smoke test run without a token.
@@ -90,20 +98,23 @@ func serve() int {
 		}
 		syncer = newSyncer(gl, gitFetcher{token: token}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
 		go syncer.Loop(ctx, interval)
+		hooks.q = newHookSync(syncer, concurrency, log)
+		hooks.q.Start(ctx)
+		sink = hookIndexer{q: hooks.q, s: syncer}
 		log.Info("resync enabled", "gitlab", gl.BaseURL(), "interval", interval.String(),
 			"concurrency", concurrency, "max_file_size", maxFileSize, "shards", shardDir)
 	}
 
 	mux := http.NewServeMux()
 	httpx.Health(mux, "indexer")
-	mux.Handle("POST /hooks/gitlab", hookHandler(hookSecret))
+	mux.Handle("POST /hooks/gitlab", hookHandler(hookSecret, sink, hooks.c, log))
 	mux.Handle("POST /admin/resync", adminResyncHandler(syncer))
 	var src statusSource
 	if syncer != nil {
 		src = syncer
 	}
-	mux.Handle("GET /status", statusHandler(src, adminToken))
-	mux.Handle("GET /metrics", metricsHandler(src, shardDir, adminToken))
+	mux.Handle("GET /status", statusHandler(src, adminToken, hooks))
+	mux.Handle("GET /metrics", metricsHandler(src, shardDir, adminToken, hooks))
 	if err := httpx.Serve(log, addr, mux); err != nil {
 		log.Error("serve", "err", err)
 		return 1

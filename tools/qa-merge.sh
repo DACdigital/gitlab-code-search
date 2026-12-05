@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# QA merge gate (GIT-10 recurrence of knowledge/pitfalls/merge-before-close.md).
+# Run BEFORE recording an approval: merges the MR at the reviewed SHA, waits for the develop
+# pipeline, and runs `make check` on develop. Approve (PATCH done) only if this prints "qa-merge: OK".
+# Usage: GITLAB_TOKEN_FILE=~/.secrets/<file> tools/qa-merge.sh <mr iid> <reviewed sha>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MR="${1:?usage: tools/qa-merge.sh <mr iid> <reviewed sha>}"; SHA="${2:?reviewed sha required}"
+T="$(cat "${GITLAB_TOKEN_FILE:?set GITLAB_TOKEN_FILE}")"
+P="${GITLAB_API:-http://gitlab.example.com/api/v4}/projects/factory%2Fgitlab-code-search"
+api() { curl -sf -H "PRIVATE-TOKEN: $T" "$@"; }
+mr="$(api "$P/merge_requests/$MR?with_merge_status_recheck=true")"
+state="$(jq -r .state <<<"$mr")"
+if [ "$state" = opened ]; then
+  [ "$(jq -r .sha <<<"$mr")" = "$SHA" ] || { echo "FAIL MR head moved since review"; exit 1; }
+  st="$(jq -r .detailed_merge_status <<<"$mr")"
+  [ "$st" = mergeable ] || { echo "FAIL MR !$MR is '$st': request changes (rebase), do NOT approve"; exit 1; }
+  api -X PUT "$P/merge_requests/$MR/merge?sha=$SHA" >/dev/null
+  mr="$(api "$P/merge_requests/$MR")"
+fi
+[ "$(jq -r .state <<<"$mr")" = merged ] || { echo "FAIL MR !$MR is not merged"; exit 1; }
+mc="$(jq -r .merge_commit_sha <<<"$mr")"; echo "ok   MR !$MR merged as ${mc:0:7}"
+for _ in $(seq 60); do
+  s="$(api "$P/pipelines?ref=develop&sha=$mc&per_page=1" | jq -r '.[0].status // "none"')"
+  case "$s" in success) break ;; failed|canceled) echo "FAIL develop pipeline $s"; exit 1 ;; *) sleep 10 ;; esac
+done
+[ "$s" = success ] || { echo "FAIL develop pipeline still '$s'"; exit 1; }
+echo "ok   develop pipeline success"
+git fetch -q origin; prev="$(git rev-parse --abbrev-ref HEAD)"; git checkout -q --detach "$mc"
+trap 'git checkout -q "$prev"' EXIT
+make check | tail -1
+echo "qa-merge: OK"
