@@ -63,17 +63,31 @@ def ensure_users(creds):
         ids[name] = u["id"]
         # Every user (incl. the blocked one) gets a PAT minted while active, so tests can prove that
         # GitLab rejects a blocked user's *own* token, not just anonymous access.
-        need_tok = not c.get("token") or (not blocked and not token_valid(c["token"]))
-        if need_tok:
+        if token_needs_mint(c, blocked):
             if u["state"] == "blocked": api("POST", f"/users/{u['id']}/unblock")
+            exp = time.strftime("%Y-%m-%d", time.gmtime(time.time() + TOKEN_DAYS * 86400))
             t = api("POST", f"/users/{u['id']}/personal_access_tokens", json={
-                "name": "gcs-fixture", "scopes": ["read_api", "read_repository"],
-                "expires_at": time.strftime("%Y-%m-%d", time.gmtime(time.time() + 6 * 86400))})
-            c["token"] = t["token"]
+                "name": "gcs-fixture", "scopes": ["read_api", "read_repository"], "expires_at": exp})
+            if c.get("token_id"):  # revoke the token being replaced; ignore if already gone
+                S.delete(f"{GITLAB}/api/v4/personal_access_tokens/{c['token_id']}")
+            c.update(token=t["token"], token_id=t["id"], expires_at=t.get("expires_at") or exp)
             u["state"] = "active"
         if blocked and u["state"] != "blocked": api("POST", f"/users/{u['id']}/block")
         if not blocked and u["state"] == "blocked": api("POST", f"/users/{u['id']}/unblock")
     return ids
+
+TOKEN_DAYS = 6       # <= 7 days (credentials decision)
+REMINT_BELOW_DAYS = 2
+
+def days_left(expires_at):
+    return (time.mktime(time.strptime(expires_at, "%Y-%m-%d")) - time.time()) / 86400
+
+def token_needs_mint(c, blocked):
+    """Re-mint when missing, expiry unknown, < REMINT_BELOW_DAYS left, or (active users) rejected by GitLab.
+    Blocked users' tokens can't be probed (GitLab rejects them by design), so expiry is all we check."""
+    if not c.get("token") or not c.get("expires_at") or days_left(c["expires_at"]) < REMINT_BELOW_DAYS:
+        return True
+    return not blocked and not token_valid(c["token"])
 
 def token_valid(tok):
     return requests.get(f"{GITLAB}/api/v4/personal_access_tokens/self", headers={"PRIVATE-TOKEN": tok}).status_code == 200

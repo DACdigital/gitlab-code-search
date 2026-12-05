@@ -4,7 +4,7 @@
 Two probes per cell: REST raw file (README.md on master) and `git ls-remote` over HTTP.
 The matrix counts as readable only if both succeed. Exit code 1 on any mismatch.
 """
-import json, os, subprocess, sys, urllib.parse
+import json, os, subprocess, sys, time, urllib.parse
 import requests
 
 GITLAB = os.environ.get("GITLAB_URL", "http://gitlab.example.com")
@@ -40,7 +40,16 @@ def git(user, repo):
                        env=env, capture_output=True, text=True)
     return r.returncode == 0 and "refs/heads/master" in r.stdout
 
+def check_expiry():
+    """An expired PAT also yields "no" everywhere; fail instead of letting it pass for a blocked user."""
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    stale = [u for u in EXPECTED if u != "anonymous"
+             and (not CREDS.get(u, {}).get("expires_at") or CREDS[u]["expires_at"] <= today)]
+    if stale:
+        sys.exit(f"FAIL: PAT missing/expired for {', '.join(stale)}; re-run seed.py (it re-mints them)")
+
 def main():
+    check_expiry()
     bad = 0
     print("| user | " + " | ".join(REPOS) + " |\n|---|" + "---|" * len(REPOS))
     for user, exp in EXPECTED.items():

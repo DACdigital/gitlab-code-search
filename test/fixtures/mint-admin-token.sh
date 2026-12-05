@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mint a short-lived (<=7d) admin PAT for the seed script, via gitlab-rails runner.
 # Output: $GCS_SECRETS_DIR/gitlab-GIT-5.token (mode 0600). The token is never printed.
-# Usage: fixtures/mint-admin-token.sh [mint|revoke]
+# Usage: test/fixtures/mint-admin-token.sh [mint|revoke]
 set -euo pipefail
 DIR="${GCS_SECRETS_DIR:-$HOME/.secrets}"
 NAME="GIT-5-fixture-seed"

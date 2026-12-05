@@ -9,7 +9,7 @@ python3 -I test/fixtures/seed.py          # idempotent; prints "unchanged" when 
 python3 -I test/fixtures/verify_matrix.py # measures the matrix with each user's own PAT; exit 1 on mismatch
 test/fixtures/mint-admin-token.sh revoke  # when done
 ```
-Test-user passwords and PATs (`read_api`, `read_repository`, 6 days) are written to `~/.secrets/gcs-fixture-users.json` (0600). They never go into the repo, comments or logs. Re-running `seed.py` re-mints expired PATs. Override paths with `GITLAB_URL` and `GCS_SECRETS_DIR`.
+Test-user passwords and PATs (`read_api`, `read_repository`, 6 days) are written to `~/.secrets/gcs-fixture-users.json` (0600). They never go into the repo, comments or logs. Each PAT is stored with its `expires_at`. Re-running `seed.py` re-mints any PAT with less than 2 days left, including the blocked user's (unblock → mint → block). `verify_matrix.py` fails if any stored PAT has expired, so an expired token can never pass for a blocked one. Override paths with `GITLAB_URL` and `GCS_SECRETS_DIR`.
 
 ## What gets seeded
 | Project | Visibility | Marker | Members |
@@ -41,5 +41,7 @@ Test-user passwords and PATs (`read_api`, `read_repository`, 6 days) are written
 | blocked-dave | no | no | no | no |
 
 "Can read" means both probes succeed: `GET /projects/:id/repository/files/README.md/raw` with the user's PAT returns the marker, and `git ls-remote` over HTTP with the user's PAT works.
+
+**For test writers:** the `blocked-dave` row measures the user's **own credentials**. A blocked user cannot sign in to the product, so product and E2E tests (GIT-18) should expect the **anonymous** row for them (public-gamma visible, nothing else).
 
 **Nuance (blocked users):** the REST API rejects a blocked user's PAT with `401`. Git over HTTP instead treats it as anonymous, so `git ls-remote` on a **public** repo still works. The search product must treat a blocked user as unauthenticated: no session and no results beyond what anonymous users get. It must never grant access based on cached memberships.
