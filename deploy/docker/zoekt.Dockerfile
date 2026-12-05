@@ -20,4 +20,4 @@ RUN addgroup -S -g 10001 app && adduser -S -D -H -u 10001 -G app app \
 COPY --from=build /out/zoekt-webserver /usr/local/bin/zoekt-webserver
 USER 10001:10001
 EXPOSE 6070
-ENTRYPOINT ["/usr/local/bin/zoekt-webserver", "-index", "/data/index/shards", "-listen", ":6070", "-rpc"]
+ENTRYPOINT ["/usr/local/bin/zoekt-webserver", "-index", "/data/index/shards", "-listen", ":6070", "-rpc", "-html=false"]
