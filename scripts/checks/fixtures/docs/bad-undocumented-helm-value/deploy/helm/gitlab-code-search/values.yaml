@@ -1,0 +1,20 @@
+# Header mentioning [PUBLIC_URL] must not annotate the next key.
+
+nameOverride: ""
+# -- [PUBLIC_URL] (required)
+publicUrl: ""
+gitlab:
+  # -- [GITLAB_URL]
+  url: ""
+secrets:
+  # -- [APP_SECRET]
+  appSecret: ""
+  keys:
+    appSecret: APP_SECRET
+api:
+  replicas: 1
+  resources:
+    requests: {cpu: 10m}
+web:
+  replicas: 1
+  extra: true
