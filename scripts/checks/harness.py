@@ -3,14 +3,18 @@
 
 1. Every relative Markdown link points to an existing file.
 2. Every knowledge/ entry has exactly one H1 title, and no two entries share a title.
-3. Every knowledge/ entry is listed in knowledge/README.md (no orphans).
+3. Every knowledge/ entry lives in decisions|environment|pitfalls|procedures/, has a kebab-case
+   name, and is listed exactly once in knowledge/README.md (no orphans, no duplicates).
 4. No file is over its size budget (keeps entries short; split or trim instead).
+This is the single knowledge lint; /learn (GIT-23) runs it too.
 """
 import os
 import re
 
 from checklib import Report, parse_args, read_text, walk
 
+CATEGORIES = ("decisions", "environment", "pitfalls", "procedures")
+KEBAB = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 BUDGETS = [  # (path prefix or exact file, max bytes); first match wins
     ("CLAUDE.md", 8192),
     ("knowledge/README.md", 6144),
@@ -66,6 +70,11 @@ def main():
                     r.fail(f"{rel}:{n}", f"broken link ({target})")
 
         if rel.startswith("knowledge/") and rel != "knowledge/README.md":
+            parts = rel.split("/")
+            if len(parts) != 3 or parts[1] not in CATEGORIES:
+                r.fail(rel, "knowledge entries live in knowledge/{" + ",".join(CATEGORIES) + "}/")
+            elif not KEBAB.match(parts[2]):
+                r.fail(rel, "entry file name must be kebab-case .md")
             h1 = [ln[2:].strip() for ln in body.split("\n") if ln.startswith("# ")]
             if len(h1) != 1:
                 r.fail(rel, f"needs exactly one '# ' title, found {len(h1)}")
@@ -78,13 +87,17 @@ def main():
 
     index = os.path.join(args.root, "knowledge", "README.md")
     if titles:
-        listed = set()
+        listed = {}
         if os.path.isfile(index):
             for m in LINK.finditer(read_text(index) or ""):
-                listed.add(os.path.normpath(os.path.join(args.root, "knowledge", m.group(1).split("#")[0])))
+                key = os.path.normpath(os.path.join(args.root, "knowledge", m.group(1).split("#")[0]))
+                listed[key] = listed.get(key, 0) + 1
         for rel in titles.values():
-            if os.path.normpath(os.path.join(args.root, rel)) not in listed:
+            n = listed.get(os.path.normpath(os.path.join(args.root, rel)), 0)
+            if n == 0:
                 r.fail(rel, "not listed in knowledge/README.md")
+            elif n > 1:
+                r.fail(rel, f"listed {n} times in knowledge/README.md (want 1)")
 
     r.finish(f"{len(files)} files, {links} relative links, {len(titles)} unique titles, all within budget")
 
