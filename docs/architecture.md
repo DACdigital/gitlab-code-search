@@ -80,7 +80,7 @@ local `go` exists it is used instead.
 api/            Go: main package of the API service (sign-in, sessions, /app/api/*)
 indexer/        Go: main package of the indexer (resync, hooks, Zoekt shards)
 mcp/            Go: main package of the MCP server
-internal/       Go: shared packages (config, httpx; gitlab, authz, search added by GIT-9/11/12)
+internal/       Go: shared packages (config, httpx, session (GIT-11); gitlab, authz, search added by GIT-9/12)
 web/            web app (Vite + Preact); build -> web/dist
 landing/        landing page; build -> landing/dist
 shared/         design tokens and logo (GIT-7)
@@ -107,7 +107,7 @@ Go import path: `github.com/DACdigital/gitlab-code-search`.
 | anything else under the services | not routed | `zoekt-webserver`, indexer admin endpoints and `/healthz` stay on the internal network |
 
 Every Go service answers `GET /healthz` on its own port (internal only) for compose and Helm probes.
-OAuth redirect URI: `${PUBLIC_URL}/app/api/auth/callback`.
+OAuth redirect URI: `${PUBLIC_URL}/app/api/auth/callback`. Sign-in routes, cookies and `login_error` codes: [auth.md](auth.md) (GIT-11).
 
 ## ADR-5 Permission enforcement
 

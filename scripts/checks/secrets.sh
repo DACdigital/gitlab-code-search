@@ -18,14 +18,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# gl DIR gitleaks-args...: scan DIR (absolute path).
 if command -v gitleaks >/dev/null 2>&1; then
-  gl() { local d="$1"; shift; gitleaks "$@" "$ROOT${d}"; }
+  gl() { local d="$1"; shift; gitleaks "$@" "$d"; }
 elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   gl() {
     local d="$1"; shift
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-      -v "$ROOT:/scan:ro" "$IMAGE" "$@" "/scan${d}"
+      -v "$d:/scan:ro" "$IMAGE" "$@" "/scan"
   }
 else
   echo "FAIL secrets: neither gitleaks nor a working Docker is available; cannot scan"
@@ -46,14 +47,39 @@ run() {
   fi
 }
 
+# Working tree = tracked + untracked files that are not gitignored. `gitleaks dir` does not read
+# .gitignore, so in a git repo we copy exactly those files to a temp dir and scan that; otherwise
+# ignored caches (.cache/go/mod holds third-party test fixtures) fail the check (GIT-11).
+tree_dir() {
+  if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    TREE="$(mktemp -d)"  # no trap here: this runs in $(...), the caller removes it
+    # Plain cp, not tar: the CI image has BusyBox tar, which ignores GNU flags and copied nothing
+    # ("tar: short read"), so the scan silently passed (GIT-11). Count the copies and fail loudly.
+    local f n=0 want=0
+    while IFS= read -r -d '' f; do
+      [ -f "$ROOT/$f" ] || continue   # tracked but deleted in the working tree
+      want=$((want + 1))
+      mkdir -p "$TREE/$(dirname "$f")" && cp -p "$ROOT/$f" "$TREE/$f" && n=$((n + 1))
+    done < <(git -C "$ROOT" -c core.quotePath=off ls-files -z -co --exclude-standard)
+    if [ "$n" -ne "$want" ]; then
+      echo "secrets.sh: copied $n of $want working-tree files; refusing to scan a partial tree" >&2
+      rm -rf "$TREE"; return 1
+    fi
+    echo "$TREE"
+  else
+    echo "$ROOT"
+  fi
+}
+
 case "$MODE" in
   staged)
-    run "staged changes" gl "" git --staged "${COMMON[@]}" ;;
+    run "staged changes" gl "$ROOT" git --staged "${COMMON[@]}" ;;
   all)
-    # Working tree: tracked and untracked files (not .git, not ignored build output).
-    run "working tree" gl "" dir "${COMMON[@]}" --max-target-megabytes 5
+    TREE_DIR="$(tree_dir)" || { echo "FAIL secrets: could not copy the working tree to scan it"; exit 1; }
+    [ "$TREE_DIR" != "$ROOT" ] && trap 'rm -rf "$TREE_DIR"' EXIT
+    run "working tree" gl "$TREE_DIR" dir "${COMMON[@]}" --max-target-megabytes 5
     if [ -d "$ROOT/.git" ]; then
-      run "git history" gl "" git "${COMMON[@]}"
+      run "git history" gl "$ROOT" git "${COMMON[@]}"
     fi ;;
   *) echo "unknown mode $MODE" >&2; exit 2 ;;
 esac

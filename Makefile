@@ -1,7 +1,7 @@
 # Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
-.PHONY: check check-fast test-checks hooks build build-go build-web test lint fmt up down logs ps e2e clean
+.PHONY: check check-ci check-fast test-checks hooks build build-go build-web test lint fmt up down logs ps e2e clean
 
 GO_IMAGE    := golang:1.27.4-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
@@ -21,6 +21,11 @@ COMPOSE  := docker compose --env-file $(ENV_FILE) -f deploy/compose/docker-compo
 ## Every harness check plus the fixture self-test. Must be green before every push, MR and QA review.
 check:
 	@bash scripts/check.sh
+
+## `make check` inside the CI image (Alpine/BusyBox userland). Run it after changing scripts/checks/.
+check-ci:
+	@docker run --rm -v "$(CURDIR):/src:ro" --entrypoint sh zricethezav/gitleaks:v8.30.1 -c \
+	  'apk add --no-cache bash make python3 git >/dev/null && cp -a /src /w && cd /w && git config --global --add safe.directory "*" && make check'
 
 ## Fast checks only (what pre-commit runs, without the staged secret scan).
 check-fast:
