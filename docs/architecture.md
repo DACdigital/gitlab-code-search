@@ -84,8 +84,8 @@ internal/       Go: shared packages (config, httpx, session (GIT-11); gitlab, au
 web/            web app (Vite + Preact); build -> web/dist
 landing/        landing page; build -> landing/dist
 shared/         design tokens and logo (GIT-7)
-deploy/compose/ docker-compose.yml + Caddyfile (dev now, production by GIT-16)
-deploy/docker/  Dockerfiles (skeleton now, hardened by GIT-16)
+deploy/compose/ production docker-compose.yml + proxy Caddyfile (GIT-16, docs/deploy.md)
+deploy/docker/  Dockerfiles for all 7 images + static-site Caddyfiles (GIT-16, docs/deploy.md)
 deploy/helm/    Helm chart gitlab-code-search (GIT-17)
 e2e/            end-to-end tests; `make e2e` (smoke now, Playwright by GIT-18)
 test/fixtures/  GitLab seed data and access matrix (GIT-5)
@@ -224,9 +224,11 @@ leaves the API or MCP server.
 | Variable | Used by | Default | Meaning |
 |---|---|---|---|
 | `PUBLIC_URL` | api, mcp, indexer | `http://localhost:8080` | External base URL of this product (OAuth redirect, hook URL in docs) |
-| `GITLAB_URL` | api, mcp, indexer | — (required) | Browser-facing GitLab base URL (OAuth authorize, result links) |
+| `GITLAB_URL` | api, mcp, indexer | — (required) | Browser-facing GitLab base URL (OAuth authorize, result links); must be GitLab's `external_url` ([deploy.md](deploy.md)) |
 | `GITLAB_INTERNAL_URL` | api, mcp, indexer | `GITLAB_URL` | Server-to-server GitLab base URL |
 | `LOG_LEVEL` | all Go services | `info` | `debug`, `info`, `warn`, `error` |
+| `IMAGE_REGISTRY` | compose (image names) | `gitlab-code-search` | Image name prefix: `<IMAGE_REGISTRY>/<service>:<IMAGE_TAG>` ([deploy.md](deploy.md)) |
+| `IMAGE_TAG` | compose (image tags) | `dev` | Image tag (also the landing footer version) |
 | `HTTP_BIND` | proxy (compose port) | `127.0.0.1` | Host address the proxy binds to |
 | `HTTP_PORT` | proxy (compose port) | `8080` | Host port of the proxy |
 | `GITLAB_INDEXER_TOKEN` | indexer | — (secret) | Admin token, `read_api` + `read_repository`; unset = resync disabled (ADR-6) |
@@ -256,7 +258,8 @@ leaves the API or MCP server.
 - `build`: Go binaries to `bin/`, `web/dist`, `landing/dist`.
 - `test`: `go test ./...`, plus web, landing and e2e unit tests once they exist.
 - `lint`: `gofmt`, `go vet`, `docker compose config`, `caddy validate`.
-- `up` and `down`: the dev stack.
+- `images`: every production image (`docker compose build`; names, tags and hardening in [deploy.md](deploy.md)).
+- `up` and `down`: the compose stack (builds missing images, waits for every healthcheck).
 - `e2e`: route smoke test now; Playwright from GIT-18.
 - `check`: harness checks (GIT-24).
 

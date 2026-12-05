@@ -1,0 +1,6 @@
+services:
+  app:
+    build: {context: ../.., dockerfile: deploy/docker/app.Dockerfile}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/app:${IMAGE_TAG:-dev}
+volumes:
+  data: {}
