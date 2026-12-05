@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Search - GitLab Code Search</title>
+  <link rel="icon" href="data:,">
+  <script>
+    // Theme before first paint (GIT-7 §10.1): localStorage["gcs-theme"] is shared with the landing page.
+    try {
+      var t = localStorage.getItem("gcs-theme");
+      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <noscript>GitLab Code Search needs JavaScript.</noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
