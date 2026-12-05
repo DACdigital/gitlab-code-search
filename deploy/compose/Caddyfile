@@ -1,11 +1,14 @@
 # Reverse proxy: the only public entry point (ADR-4 in docs/architecture.md).
-# Prefixes are not stripped: api serves /app/api/*, mcp serves /mcp, indexer serves /hooks/gitlab.
+# Baked into the proxy image (deploy/docker/proxy.Dockerfile, GIT-16). Listens on :8080 inside the
+# container (non-root); compose publishes it on HTTP_BIND:HTTP_PORT.
+# Prefixes are not stripped: api serves /app/api/*, web serves /app/*, mcp serves /mcp,
+# indexer serves /hooks/gitlab.
 {
 	auto_https off
 	admin off
 }
 
-:80 {
+:8080 {
 	encode gzip
 
 	handle /app/api/* {
@@ -13,21 +16,20 @@
 	}
 	@mcp path /mcp /mcp/*
 	handle @mcp {
-		reverse_proxy mcp:8082
+		reverse_proxy mcp:8082 {
+			# Streamable HTTP may answer with an SSE stream: pass it through unbuffered.
+			flush_interval -1
+		}
 	}
 	handle /hooks/gitlab {
 		reverse_proxy indexer:8081
 	}
-	redir /app /app/ 308
-	handle_path /app/* {
-		root * /srv/web
-		try_files {path} /index.html
-		file_server
+	@app path /app /app/*
+	handle @app {
+		reverse_proxy web:8080
 	}
 	handle {
-		root * /srv/landing
-		try_files {path} {path}/ /index.html
-		file_server
+		reverse_proxy landing:8080
 	}
 
 	header {

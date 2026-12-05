@@ -1,50 +1,77 @@
-# Dev stack skeleton (GIT-6). GIT-16 turns it into the production compose.
-# Run from the repo root: make up / make down (uses .env, or .env.example when .env is missing).
-# Each service gets only the variables it needs (ADR-7). Names are defined in .env.example.
+# Production stack (GIT-16; skeleton GIT-6). Run from the repo root:
+#   make images   build every image (names and tags: docs/deploy.md)
+#   make up       start the stack and wait for every healthcheck; make down stops it
+# or directly: docker compose --env-file .env -f deploy/compose/docker-compose.yml up -d --wait
+# All configuration comes from the environment / .env (ADR-7, names in .env.example). Each service
+# gets only the variables it needs: the indexer's admin token never reaches api or mcp.
 name: gitlab-code-search
 
-x-go-service: &go-service
+# Every container: non-root (set in the image), read-only root filesystem, no capabilities,
+# no privilege escalation, tmpfs /tmp, bounded logs, restart unless stopped.
+x-hardened: &hardened
   restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m"]
   networks: [internal]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 10s
 
 services:
   proxy:
-    image: caddy:2.11.9-alpine
-    restart: unless-stopped
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/proxy.Dockerfile, args: {VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/proxy:${IMAGE_TAG:-dev}
     ports:
-      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:80"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ../../landing/dist:/srv/landing:ro
-      - ../../web/dist:/srv/web:ro
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
     depends_on:
+      landing: {condition: service_healthy}
+      web: {condition: service_healthy}
       api: {condition: service_healthy}
       mcp: {condition: service_healthy}
       indexer: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    networks: [internal]
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+  landing:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/static.Dockerfile, args: {SITE: landing, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/landing:${IMAGE_TAG:-dev}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+  web:
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/static.Dockerfile, args: {SITE: web, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/web:${IMAGE_TAG:-dev}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/app/"]
 
   zoekt-webserver:
-    build: {context: ../.., dockerfile: deploy/docker/zoekt.Dockerfile}
-    image: gitlab-code-search/zoekt-webserver:dev
-    restart: unless-stopped
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/zoekt.Dockerfile, args: {VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/zoekt-webserver:${IMAGE_TAG:-dev}
     volumes:
       - index:/data/index:ro
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:6070/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    networks: [internal]
 
   indexer:
-    <<: *go-service
-    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: indexer}}
-    image: gitlab-code-search/indexer:dev
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: indexer, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/indexer:${IMAGE_TAG:-dev}
     environment:
       LISTEN_ADDR: ":8081"
       INDEX_DIR: /data/index
@@ -60,15 +87,15 @@ services:
     volumes:
       - index:/data/index
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
 
   api:
-    <<: *go-service
-    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: api}}
-    image: gitlab-code-search/api:dev
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: api, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/api:${IMAGE_TAG:-dev}
+    depends_on:
+      zoekt-webserver: {condition: service_healthy}
     environment:
       LISTEN_ADDR: ":8080"
       SESSION_STORE_PATH: /data/sessions/sessions.db
@@ -89,15 +116,15 @@ services:
     volumes:
       - sessions:/data/sessions
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
 
   mcp:
-    <<: *go-service
-    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: mcp}}
-    image: gitlab-code-search/mcp:dev
+    <<: *hardened
+    build: {context: ../.., dockerfile: deploy/docker/go-service.Dockerfile, args: {SERVICE: mcp, VERSION: "${IMAGE_TAG:-dev}"}}
+    image: ${IMAGE_REGISTRY:-gitlab-code-search}/mcp:${IMAGE_TAG:-dev}
+    depends_on:
+      zoekt-webserver: {condition: service_healthy}
     environment:
       LISTEN_ADDR: ":8082"
       MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
@@ -110,13 +137,13 @@ services:
       SEARCH_TIMEOUT: ${SEARCH_TIMEOUT:-10s}
       SEARCH_MAX_MATCHES: ${SEARCH_MAX_MATCHES:-500}
     healthcheck:
+      <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
 
 volumes:
+  # Persistent Zoekt shards (written by indexer, read by zoekt-webserver). Losing it only costs a resync.
   index: {}
+  # Server-side sessions (bbolt). Losing it signs everybody out.
   sessions: {}
 
 networks:

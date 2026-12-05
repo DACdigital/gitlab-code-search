@@ -34,7 +34,7 @@ EXTERNAL = r"""(?:https?:)?//(?!localhost[:/]|127\.0\.0\.1)"""
 RESOURCE = re.compile(
     r"""(?is)<(?:script|link|img|iframe|source|video|audio|embed|object|track|image|use)\b[^>]*?"""
     r"""\b(?:src|href|data|srcset|poster|xlink:href)\s*=\s*["']?""" + EXTERNAL
-    + r"""|url\(\s*["']?""" + EXTERNAL
+    + r"""|(?<![\w$.])(?<!new )url\(\s*["']?""" + EXTERNAL  # CSS url(), not JS identifiers like loginUrl( (GIT-14)
     + r"""|@import\s+(?:url\()?\s*["']""" + EXTERNAL
     + r"""|\bimport\b[^;\n]*?\bfrom\s*["']""" + EXTERNAL
     + r"""|\bimport\(\s*["']""" + EXTERNAL)

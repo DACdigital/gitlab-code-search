@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DACdigital/gitlab-code-search/internal/authz"
 	"github.com/DACdigital/gitlab-code-search/internal/config"
 	"github.com/DACdigital/gitlab-code-search/internal/httpx"
+	"github.com/DACdigital/gitlab-code-search/internal/search"
 	"github.com/DACdigital/gitlab-code-search/internal/session"
 )
 
@@ -29,6 +31,10 @@ func main() {
 		SessionTTL:        cfg.Duration("SESSION_TTL", 8*time.Hour),
 		CookieSecure:      cfg.Bool("COOKIE_SECURE", false),
 	}
+	cacheTTL := cfg.Duration("PERMISSION_CACHE_TTL", 60*time.Second)
+	zoektURL := cfg.String("ZOEKT_URL", "http://zoekt-webserver:6070")
+	searchTimeout := cfg.Duration("SEARCH_TIMEOUT", 10*time.Second)
+	maxMatches := cfg.Int("SEARCH_MAX_MATCHES", 500)
 	rawSecret := cfg.Secret("SESSION_SECRET")
 	storePath := cfg.String("SESSION_STORE_PATH", "/data/sessions/sessions.db")
 	if err := cfg.Err(); err != nil {
@@ -51,23 +57,54 @@ func main() {
 		log.Error("auth", "err", err)
 		os.Exit(1)
 	}
+	sa, err := newSearchAPI(a, ac.GitLabInternalURL, cacheTTL, zoektURL, searchTimeout, maxMatches)
+	if err != nil {
+		log.Error("search", "err", err)
+		os.Exit(1)
+	}
 	go sweep(log, store)
-	if err := httpx.Serve(log, addr, newMux(a)); err != nil {
+	if err := httpx.Serve(log, addr, newMux(a, sa)); err != nil {
 		log.Error("serve", "err", err)
 		os.Exit(1)
 	}
 }
 
-func newMux(a *auth) *http.ServeMux {
+// newSearchAPI wires the permission resolver, Zoekt and GitLab file access (GIT-12).
+func newSearchAPI(a *auth, gitlabInternal string, cacheTTL time.Duration, zoektURL string, timeout time.Duration, maxMatches int) (*searchAPI, error) {
+	resolver, err := authz.NewResolver(authz.Config{GitLabURL: gitlabInternal, TTL: cacheTTL})
+	if err != nil {
+		return nil, err
+	}
+	a.onSignOut = resolver.Forget
+	return &searchAPI{
+		auth:  a,
+		authz: resolver,
+		search: &search.Service{
+			Backend:    &search.HTTPBackend{URL: zoektURL, Client: &http.Client{Timeout: timeout + 10*time.Second}},
+			GitLabURL:  a.cfg.GitLabURL,
+			Timeout:    timeout,
+			MaxMatches: maxMatches,
+			Log:        a.log,
+		},
+		files: &search.Files{
+			GitLabInternalURL: gitlabInternal,
+			GitLabURL:         a.cfg.GitLabURL,
+			HTTPClient:        &http.Client{Timeout: 30 * time.Second},
+		},
+	}, nil
+}
+
+func newMux(a *auth, s *searchAPI) *http.ServeMux {
 	mux := http.NewServeMux()
 	httpx.Health(mux, "api")
 	mux.HandleFunc("GET /app/api/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "api"})
 	})
 	a.routes(mux)
-	// Everything else under /app/api needs a session; the search routes come with GIT-12.
+	s.routes(mux)
+	// Any other /app/api path: 401 without a session, 404 with one.
 	mux.Handle("/app/api/", a.requireSession(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpx.Error(w, http.StatusNotImplemented, "not implemented yet (GIT-12)")
+		httpx.Error(w, http.StatusNotFound, "not found")
 	})))
 	return mux
 }

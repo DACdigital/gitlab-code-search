@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,14 +53,14 @@ func (f *fakeAPI) GetBranch(_ context.Context, id int, branch string) (*gitlab.B
 	return b, nil
 }
 
-func (f *fakeAPI) GetProject(_ context.Context, id int) (*gitlab.Project, error) {
+func (f *fakeAPI) GetProject(_ context.Context, idOrPath string) (*gitlab.Project, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	for _, p := range f.projects {
-		if p.ID == id {
+		if strconv.Itoa(p.ID) == idOrPath || p.PathWithNamespace == idOrPath {
 			return &p, nil
 		}
 	}
@@ -157,6 +158,25 @@ func (e *env) resync() Summary {
 }
 
 // searchRepos returns the names of repos with a match for q, and the repo metadata.
+// fileMatch returns the first file match of q, or nil.
+func (e *env) fileMatch(q string) *zoekt.FileMatch {
+	e.t.Helper()
+	ss, err := search.NewDirectorySearcher(e.dir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer ss.Close()
+	parsed, err := query.Parse(q)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res, err := ss.Search(context.Background(), parsed, &zoekt.SearchOptions{})
+	if err != nil || len(res.Files) == 0 {
+		return nil
+	}
+	return &res.Files[0]
+}
+
 func (e *env) search(q string) (map[string][]string, map[string]*zoekt.Repository) {
 	e.t.Helper()
 	ss, err := search.NewDirectorySearcher(e.dir)
@@ -210,11 +230,15 @@ func TestResyncIndexesMetadataAndSkipsUnchanged(t *testing.T) {
 	for k, want := range map[string]string{
 		metaProjectID: "12", metaVisibility: "private", metaDefaultBranch: "master",
 		metaPathWithNamespace: "acme/private-alpha", metaWebURL: "http://gitlab.example/acme/private-alpha",
-		metaRepoAccessLevel: "enabled", metaArchived: "0",
+		metaRepoAccessLevel: "enabled", metaArchived: "0", metaShardSchema: shardSchema,
 	} {
 		if r.RawConfig[k] != want {
 			t.Errorf("RawConfig[%s] = %q, want %q", k, r.RawConfig[k], want)
 		}
+	}
+	// Every document is on the default branch, so matches carry the branch and commit (GIT-12).
+	if fm := e.fileMatch("MARKER_PRIVATE_ALPHA_PY"); fm == nil || len(fm.Branches) != 1 || fm.Branches[0] != "master" || fm.Version != "bbbb" {
+		t.Fatalf("file match branch/version = %+v", fm)
 	}
 	// Language metadata per file, usable as lang: filter.
 	if hits, _ := e.search("lang:python MARKER_PRIVATE_ALPHA_PY"); len(hits["acme/private-alpha"]) != 1 {

@@ -30,6 +30,8 @@ expect() {
 
 echo "e2e smoke against $BASE_URL"
 expect "landing at /"                  GET  /                 200      "GitLab Code Search" "app-placeholder"
+expect "landing assets served"         GET  /assets/styles.css 200     "--color" ""
+expect "landing screenshot served"     GET  /assets/screens/s1-results-light.webp 200 "" ""
 expect "/app redirects to /app/"       GET  /app              308      "" ""
 expect "web app at /app/"              GET  /app/             200      "<html" ""
 expect "SPA deep link falls back"      GET  "/app/search?q=x" 200      "<html" ""

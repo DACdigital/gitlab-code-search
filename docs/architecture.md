@@ -41,7 +41,7 @@ Status of every ADR below: **accepted** (2026-12-05, GIT-6).
 | landing page | `landing/` | static HTML/CSS | Marketing page at `/` | GIT-15 |
 | web app | `web/` | static SPA | Search UI at `/app` | GIT-14 |
 | search API + SSO | `api/` | Go | OAuth2 + PKCE sign-in, sessions, `/app/api/*` | GIT-11, GIT-12 |
-| MCP server | `mcp/` | Go | `search_code`, `get_file` over streamable HTTP at `/mcp` (and stdio) | GIT-13 |
+| MCP server | `mcp/` | Go | `search_code`, `get_file` over streamable HTTP at `/mcp` (and stdio); tools and client setup: [mcp.md](mcp.md) | GIT-13 |
 | indexer / sync | `indexer/` | Go + Zoekt `gitindex` library | Enumerates all GitLab projects, clones, builds Zoekt shards; full resync + hook queue | GIT-9, GIT-10 |
 | Zoekt webserver | `deploy/docker/zoekt.Dockerfile` | `zoekt-webserver` (built from the Go module) | Serves search over the shards (read-only) | GIT-9 |
 | shared Go code | `internal/` | Go | `config`, `httpx`, `gitlab` (REST client, GIT-9; extended by GIT-11/12), `authz` (readable-project set), `search` (Zoekt query + filtering) | per package, see below |
@@ -84,8 +84,8 @@ internal/       Go: shared packages (config, httpx, session (GIT-11); gitlab, au
 web/            web app (Vite + Preact); build -> web/dist
 landing/        landing page; build -> landing/dist
 shared/         design tokens and logo (GIT-7)
-deploy/compose/ docker-compose.yml + Caddyfile (dev now, production by GIT-16)
-deploy/docker/  Dockerfiles (skeleton now, hardened by GIT-16)
+deploy/compose/ production docker-compose.yml + proxy Caddyfile (GIT-16, docs/deploy.md)
+deploy/docker/  Dockerfiles for all 7 images + static-site Caddyfiles (GIT-16, docs/deploy.md)
 deploy/helm/    Helm chart gitlab-code-search (GIT-17)
 e2e/            end-to-end tests; `make e2e` (smoke now, Playwright by GIT-18)
 test/fixtures/  GitLab seed data and access matrix (GIT-5)
@@ -117,7 +117,8 @@ holds every repo, and filtering happens in `internal/authz` + `internal/search` 
 leaves the API or MCP server.
 
 1. **Identity.** The API takes the user's GitLab OAuth access token from the server-side session.
-   MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` (stdio mode: `GITLAB_TOKEN`).
+   `/app/api/search` and `/app/api/file` also accept `Authorization: Bearer <GitLab token>`
+   (scripts, `tools/verify-search.sh`; no cookie, so no CSRF exposure; GIT-12). MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` on every request (stdio mode: `GITLAB_TOKEN`; GIT-13, [mcp.md](mcp.md)).
    `GET /api/v4/user` with that token: `401` means unauthenticated. That covers blocked users,
    whose PAT GitLab rejects (see [knowledge/pitfalls/blocked-user-auth.md](../knowledge/pitfalls/blocked-user-auth.md)),
    and revoked or expired tokens. There is **no anonymous search**: no session means `401`.
@@ -141,6 +142,11 @@ leaves the API or MCP server.
    fetched from GitLab **with the user's token**, so GitLab enforces it a second time.
 6. **One code path.** `api` and `mcp` both call `internal/search` and `internal/authz`; neither has
    its own permission logic. GIT-12 owns these packages, and GIT-13 reuses them.
+7. **Contract and checks.** HTTP contract: [openapi.yaml](openapi.yaml). Unit tests run against a fake
+   GitLab that encodes the GIT-5 access matrix (`internal/gitlab/gitlabtest`) and a real Zoekt index
+   of the fixture files (`internal/search/searchtest`); MCP tests can reuse both.
+   `tools/verify-search.sh` checks the whole chain (indexer, Zoekt, API) against the local GitLab
+   with every fixture user's own PAT.
 
 ## ADR-6 Indexing and how hooks reach the indexer
 
@@ -175,7 +181,9 @@ leaves the API or MCP server.
 - **Shard metadata (contract with GIT-12, owner GIT-9):** Zoekt repo `ID` = project ID, `Name` =
   `path_with_namespace`, `Branches` = `[{Name: default_branch, Version: <commit SHA>}]`, and
   `RawConfig` holds `project_id`, `path_with_namespace`, `visibility`, `repository_access_level`,
-  `default_branch`, `web_url`, `archived` (always `0`). `URL` = `web_url`;
+  `default_branch`, `web_url`, `archived` (always `0`), `shard_schema` (bumped when shard
+  contents change in a way the SHA does not show, which forces one rebuild; `2` since GIT-12: every
+  document is on the default branch, so results carry the branch name and commit SHA). `URL` = `web_url`;
   `FileURLTemplate` / `CommitURLTemplate` / `LineFragmentTemplate` render
   `<web_url>/-/blob/<sha>/<path>#L<n>` and `<web_url>/-/commit/<sha>` (Zoekt fills `RepoURLs` and
   `LineFragments` in search results). **Metadata is never used for permission decisions**; those
@@ -241,9 +249,11 @@ leaves the API or MCP server.
 | Variable | Used by | Default | Meaning |
 |---|---|---|---|
 | `PUBLIC_URL` | api, mcp, indexer | `http://localhost:8080` | External base URL of this product (OAuth redirect, hook URL in docs) |
-| `GITLAB_URL` | api, mcp, indexer | — (required) | Browser-facing GitLab base URL (OAuth authorize, result links) |
+| `GITLAB_URL` | api, mcp, indexer | — (required) | Browser-facing GitLab base URL (OAuth authorize, result links); must be GitLab's `external_url` ([deploy.md](deploy.md)) |
 | `GITLAB_INTERNAL_URL` | api, mcp, indexer | `GITLAB_URL` | Server-to-server GitLab base URL |
 | `LOG_LEVEL` | all Go services | `info` | `debug`, `info`, `warn`, `error` |
+| `IMAGE_REGISTRY` | compose (image names) | `gitlab-code-search` | Image name prefix: `<IMAGE_REGISTRY>/<service>:<IMAGE_TAG>` ([deploy.md](deploy.md)) |
+| `IMAGE_TAG` | compose (image tags) | `dev` | Image tag (also the landing footer version) |
 | `HTTP_BIND` | proxy (compose port) | `127.0.0.1` | Host address the proxy binds to |
 | `HTTP_PORT` | proxy (compose port) | `8080` | Host port of the proxy |
 | `GITLAB_INDEXER_TOKEN` | indexer | — (secret) | Admin token, `read_api` + `read_repository`; unset = resync disabled (ADR-6) |
@@ -273,7 +283,8 @@ leaves the API or MCP server.
 - `build`: Go binaries to `bin/`, `web/dist`, `landing/dist`.
 - `test`: `go test ./...`, plus web, landing and e2e unit tests once they exist.
 - `lint`: `gofmt`, `go vet`, `docker compose config`, `caddy validate`.
-- `up` and `down`: the dev stack.
+- `images`: every production image (`docker compose build`; names, tags and hardening in [deploy.md](deploy.md)).
+- `up` and `down`: the compose stack (builds missing images, waits for every healthcheck).
 - `e2e`: route smoke test now; Playwright from GIT-18.
 - `check`: harness checks (GIT-24).
 

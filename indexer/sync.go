@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,7 @@ import (
 type gitlabAPI interface {
 	ListAllProjects(ctx context.Context) ([]gitlab.Project, error)
 	GetBranch(ctx context.Context, projectID int, branch string) (*gitlab.Branch, error)
-	GetProject(ctx context.Context, id int) (*gitlab.Project, error)
+	GetProject(ctx context.Context, idOrPath string) (*gitlab.Project, error)
 }
 
 // Outcome of syncing one project.
@@ -286,7 +287,7 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 // shards removed; changed metadata (visibility, default branch) or a new SHA trigger a reindex.
 // Idempotent: a second call without changes in GitLab returns outUnchanged without a fetch.
 func (s *Syncer) SyncOne(ctx context.Context, id int) (outcome, string, error) {
-	p, err := s.api.GetProject(ctx, id)
+	p, err := s.api.GetProject(ctx, strconv.Itoa(id))
 	if err != nil && !errors.Is(err, gitlab.ErrNotFound) {
 		return outFailed, "", err
 	}
