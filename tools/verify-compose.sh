@@ -46,7 +46,7 @@ done
 [ $fail -eq 0 ] || exit 1
 
 say "2. route smoke test"
-ENV_FILE="$ENV_FILE" bash e2e/run.sh
+E2E_SMOKE_ONLY=1 ENV_FILE="$ENV_FILE" bash e2e/run.sh
 
 say "3. browser: sign in through GitLab OAuth, search, permissions"
 node tools/verify_compose_ui.mjs "$PUBLIC_URL" "$USERS_FILE"

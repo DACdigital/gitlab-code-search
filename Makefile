@@ -99,7 +99,8 @@ logs:
 ps:
 	$(COMPOSE) ps
 
-## End-to-end tests against the running stack (route smoke test now; Playwright from GIT-18).
+## End-to-end tests against the running stack (GIT-18): route smoke test, then the Playwright suite.
+## Report in e2e/report/. Usage: make e2e ENV_FILE=<stack env file> [E2E_ARGS="tests/03-permissions.spec.ts"]
 e2e:
 	@ENV_FILE=$(ENV_FILE) bash e2e/run.sh
 

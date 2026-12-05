@@ -319,6 +319,9 @@ func TestAuth(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("Authorization %q: %d %s", hdr, resp.StatusCode, b)
 		}
+		if !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), "Bearer") {
+			t.Errorf("Authorization %q: WWW-Authenticate %q, want the Bearer scheme", hdr, resp.Header.Get("WWW-Authenticate"))
+		}
 		if strings.HasPrefix(hdr, "Bearer ") && !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {
 			t.Errorf("Authorization %q: WWW-Authenticate %q", hdr, resp.Header.Get("WWW-Authenticate"))
 		}

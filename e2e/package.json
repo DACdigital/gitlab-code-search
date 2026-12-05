@@ -1,0 +1,13 @@
+{
+  "name": "gitlab-code-search-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "End-to-end tests against the running compose stack and the GIT-5 GitLab fixtures (GIT-18). Run with `make e2e`.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}
