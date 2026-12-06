@@ -261,6 +261,7 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 		return outUnchanged, 0, 0, s.removeRenamed(old, p.PathWithNamespace)
 	}
 
+	s.log.Info("fetching project", "project_id", p.ID, "path", p.PathWithNamespace, "branch", p.DefaultBranch)
 	snap, err := s.fetch.Fetch(ctx, s.cloneURL(p), p.DefaultBranch)
 	if errors.Is(err, errEmptyRepo) {
 		return outEmpty, 0, 0, s.removeAll(old)

@@ -27,6 +27,7 @@ go:
     CGO_ENABLED: "0"
     GOFLAGS: -buildvcs=false
   script:
+    - apk add --no-cache git   # indexer fetch tests run the git binary
     - test -z "$(gofmt -l indexer api mcp internal)" || { gofmt -l indexer api mcp internal; echo "run make fmt"; exit 1; }
     - go vet ./...
     - go test ./...

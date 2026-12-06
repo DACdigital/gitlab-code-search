@@ -106,7 +106,7 @@ func serve() int {
 				log.Warn("GITLAB_INDEXER_TOKEN is not an admin token; only projects it can see are indexed", "user", u.Username)
 			}
 		}
-		syncer = newSyncer(gl, gitFetcher{token: token, cloneDir: cloneDir}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
+		syncer = newSyncer(gl, gitFetcher{token: token, cloneDir: cloneDir, sizeMax: maxFileSize}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
 		go syncer.Loop(ctx, interval)
 		hooks.q = newHookSync(syncer, concurrency, log)
 		hooks.q.Start(ctx)

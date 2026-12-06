@@ -161,14 +161,17 @@ leaves the API or MCP server.
   - For every other project it reads the default branch SHA (`GET /projects/:id/repository/branches/:b`)
     and compares SHA, metadata and build options with the shard on disk (Zoekt `IndexState`).
     Equal → skip. Otherwise → reindex.
-  - **Fetch:** depth-1, single-branch `go-git` clone over HTTP on
-    `GITLAB_INTERNAL_URL/<path_with_namespace>.git`, token as basic auth (`oauth2:<token>`, a
-    header), no `git` binary. Each clone goes to its own temporary directory in
-    `$INDEX_DIR/clones` with a 64 MiB object cache and is deleted right after indexing
-    (leftovers are removed at start). A clone in memory needed several times the packed size,
-    and a 1 GB repository OOM-killed the indexer at its 2 GiB limit.
+  - **Fetch:** depth-1 fetch of the default branch with the `git` binary over HTTP from
+    `GITLAB_INTERNAL_URL/<path_with_namespace>.git`, token as basic auth (`oauth2:<token>`) in
+    `http.extraHeader` passed through the environment (not in the URL or the command line),
+    redirects not followed. It is a **partial clone** (`--filter=blob:limit=INDEXER_MAX_FILE_SIZE+1`):
+    blobs over the size limit stay on the server, and `GIT_NO_LAZY_FETCH=1` keeps git from
+    fetching them later; they become name-only entries. Each clone is a bare repository in its
+    own temporary directory in `$INDEX_DIR/clones`, deleted right after indexing (leftovers are
+    removed at start). go-git, used before, inflated every object in memory, and repositories
+    with ~1 GB of large binaries OOM-killed the indexer at its 2 GiB limit.
   - **Build:** Zoekt `index.Builder` (same module version as `zoekt-webserver`, enforced by
-    `scripts/checks/zoekt_version.py`). Files over `INDEXER_MAX_FILE_SIZE` are not read and are
+    `scripts/checks/zoekt_version.py`). Files over `INDEXER_MAX_FILE_SIZE` are not fetched and are
     kept as name-only entries; binary files are skipped by Zoekt; symlinks and submodules are
     skipped; no ctags. Zoekt detects each file's language (`lang:` filter).
   - **Removal:** shards whose repo ID is no longer wanted are deleted after the run; after a
