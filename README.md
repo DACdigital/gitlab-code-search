@@ -1,5 +1,8 @@
 # GitLab Code Search
 
+> **Moved to gitlab.com:** https://gitlab.example.com/infra/gitlab-code-search.
+> This repository is no longer developed or deployed from here.
+
 Fast, permission-aware code search for **GitLab CE**, self-hosted next to your GitLab. You sign in with
 GitLab and search every repository you may read, using literal text or regular expressions with
 repository, language and path filters. Results link straight to the line in GitLab. AI assistants

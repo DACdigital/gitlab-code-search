@@ -100,14 +100,5 @@ images:
       build api             go-service.Dockerfile SERVICE=api
       build mcp             go-service.Dockerfile SERVICE=mcp
 
-# Production deploy (master): Helm chart from deploy/helm on the the production cluster cluster, see deploy/prod/.
-deploy-prod:
-  stage: deploy
-  needs: [images]
-  rules:
-    - if: $CI_COMMIT_BRANCH == "master"
-  variables:
-    IMAGE_TAG: $CI_COMMIT_SHORT_SHA
-  trigger:
-    include: deploy/prod/pipeline.yml
-    strategy: depend
+# Production deploy removed: the project moved to gitlab.com
+# (infra/gitlab-code-search), which deploys it.
