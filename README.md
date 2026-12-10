@@ -1,7 +1,12 @@
 # GitLab Code Search
 
-> **Moved to gitlab.com:** https://gitlab.example.com/infra/gitlab-code-search.
-> This repository is no longer developed or deployed from here.
+> **Where things live (DAC):** this repository builds the images
+> (`ghcr.io/dacdigital/gitlab-code-search/<service>:<short-sha>`) and publishes
+> the Helm chart to its Helm package registry (`/api/v4/projects/2506/packages/helm/stable`) on `master`.
+> Production (code-search.dac.digital, cluster the production cluster) is deployed from
+> [gitlab-code-search-deployment](https://gitlab.example.com/infra/gitlab-code-search-deployment)
+> on gitlab.com: it pins the chart version and `image.tag` and deploys through the GitLab agent.
+> Bump `version` in `deploy/helm/gitlab-code-search/Chart.yaml` on every chart change.
 
 Fast, permission-aware code search for **GitLab CE**, self-hosted next to your GitLab. You sign in with
 GitLab and search every repository you may read, using literal text or regular expressions with

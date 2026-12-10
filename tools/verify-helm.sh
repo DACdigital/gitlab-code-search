@@ -16,6 +16,8 @@ KUBE_VERSION="${KUBE_VERSION:-1.31.0}"
 HELM_IMAGE=alpine/helm:3.19.0@sha256:aef9b56f64e866207d9591d0abd8f6d767b36aadd12edf68f8a719716d9d29c9
 KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.7.0-alpine@sha256:8f0eeaaa96ba27ba1500b0e4b1c215acc358d159c62a7ecae58d7a03403287b0
 CADDY_IMAGE=caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+# Schemas of CRDs (the Traefik Middleware) for kubeconform; keep in sync with the kubeconform job.
+CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 OUT="${OUT:-.cache/helm}"
 mkdir -p "$OUT" .cache/kubeconform
 
@@ -37,7 +39,8 @@ for values in "$CHART"/ci/*-values.yaml; do
   helm template gcs "$CHART" -f "$values" --namespace gcs --kube-version "$KUBE_VERSION" > "$OUT/$name.yaml"
   echo "rendered $(grep -c '^kind:' "$OUT/$name.yaml") objects: $(grep '^kind:' "$OUT/$name.yaml" | sort | uniq -c | awk '{printf "%s %s, ", $1, $3}' | sed 's/, $//')"
   if have kubeconform; then
-    kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" -cache .cache/kubeconform "$OUT/$name.yaml"
+    kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" -cache .cache/kubeconform \
+      -schema-location default -schema-location "$CRD_SCHEMAS" "$OUT/$name.yaml"
   else echo "SKIP kubeconform: neither kubeconform nor docker installed"; fi
   # The proxy Caddyfile, if this configuration renders one.
   if ! have caddy; then echo "SKIP caddy validate: neither caddy nor docker installed"
