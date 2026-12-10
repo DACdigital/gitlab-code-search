@@ -140,8 +140,10 @@ labels:
   {{- toYaml . | nindent 2 }}
   {{- end }}
 annotations:
-  checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
-  checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") $ | sha256sum }}
+  {{- /* Without the chart and app version labels: a chart release alone must not restart pods. */}}
+  {{- $versionLabels := "(?m)^\\s*(helm\\.sh/chart|app\\.kubernetes\\.io/version):.*$" }}
+  checksum/config: {{ regexReplaceAll $versionLabels (include (print $.Template.BasePath "/configmap.yaml") $) "" | sha256sum }}
+  checksum/secret: {{ regexReplaceAll $versionLabels (include (print $.Template.BasePath "/secret.yaml") $) "" | sha256sum }}
   {{- with $.Values.podAnnotations }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
