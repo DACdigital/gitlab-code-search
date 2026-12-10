@@ -1,0 +1,20 @@
+{{- if and .Values.ingress.enabled .Values.ingress.rateLimit.enabled }}
+{{- with .Values.ingress.rateLimit }}
+# Traefik RateLimit per client, attached to the Ingress (router.middlewares annotation).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "gcs.fullname" $ }}-ratelimit
+  labels:
+    {{- include "gcs.labels" $ | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ int .average }}
+    burst: {{ int .burst }}
+    period: {{ .period | quote }}
+    {{- with .sourceHeader }}
+    sourceCriterion:
+      requestHeaderName: {{ . | quote }}
+    {{- end }}
+{{- end }}
+{{- end }}

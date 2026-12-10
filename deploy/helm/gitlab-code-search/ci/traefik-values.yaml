@@ -1,0 +1,23 @@
+# Traefik behind Cloudflare, as in production: IngressClass traefik, cert-manager issuer, rate limit
+# Middleware keyed on CF-Connecting-IP, NetworkPolicy for the Traefik namespace. Dummy values only.
+publicUrl: https://search.example.com/
+gitlab:
+  url: https://gitlab.example.com
+secrets:
+  existingSecret: gcs-credentials
+api:
+  cookieSecure: true
+ingress:
+  className: traefik
+  host: search.example.com
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-example
+  rateLimit:
+    enabled: true
+    sourceHeader: CF-Connecting-IP
+  tls: [{secretName: gcs-tls, hosts: [search.example.com]}]
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-traefik

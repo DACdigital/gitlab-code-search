@@ -247,6 +247,19 @@ ingress:
   host: ""
   # -- TLS, e.g. [{secretName: gcs-tls, hosts: [search.example.com]}]. Set api.cookieSecure too.
   tls: []
+  # Traefik only: a RateLimit Middleware (traefik.io/v1alpha1, needs the Traefik CRDs) attached to
+  # the Ingress through the traefik.ingress.kubernetes.io/router.middlewares annotation. On
+  # ingress-nginx use annotations instead (nginx.ingress.kubernetes.io/limit-rps).
+  rateLimit:
+    enabled: false
+    # -- Average requests per period and client.
+    average: 20
+    # -- Requests allowed in a burst above the average.
+    burst: 40
+    period: 1s
+    # -- Request header with the client IP (e.g. CF-Connecting-IP behind Cloudflare); empty = the
+    # connection's source IP.
+    sourceHeader: ""
 
 # -- Restrict traffic between pods: only the proxy (or the ingress controller namespace) may reach
 # the routed ports, and only api/mcp may reach zoekt-webserver. Needs a CNI that enforces NetworkPolicy.

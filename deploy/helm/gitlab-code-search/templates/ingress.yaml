@@ -6,7 +6,13 @@ metadata:
   name: {{ $p }}
   labels:
     {{- include "gcs.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
+  {{- if .Values.ingress.rateLimit.enabled }}
+  {{- $key := "traefik.ingress.kubernetes.io/router.middlewares" }}
+  {{- $mw := printf "%s-%s-ratelimit@kubernetescrd" .Release.Namespace $p }}
+  {{- $_ := set $annotations $key (compact (list (get $annotations $key) $mw) | join ",") }}
+  {{- end }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}

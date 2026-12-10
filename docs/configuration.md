@@ -83,5 +83,8 @@ environment variable above. `<component>` is one of `proxy`, `landing`, `web`, `
 | `ingress.annotations` | `{}` | Controller annotations, e.g. body size or, without the proxy on ingress-nginx, `nginx.ingress.kubernetes.io/proxy-buffering: "off"`. |
 | `ingress.host` | `""` | Host name; should be the host of `publicUrl`. |
 | `ingress.tls` | `[]` | e.g. `[{secretName: gcs-tls, hosts: [search.example.com]}]`; set `api.cookieSecure` too. |
+| `ingress.rateLimit.enabled` | `false` | Traefik only: create a RateLimit Middleware (`traefik.io/v1alpha1`) and attach it to the Ingress (`traefik.ingress.kubernetes.io/router.middlewares`). |
+| `ingress.rateLimit.average` / `ingress.rateLimit.burst` / `ingress.rateLimit.period` | `20` / `40` / `1s` | Average requests per period and client, and the burst above it. |
+| `ingress.rateLimit.sourceHeader` | `""` | Header with the client IP, e.g. `CF-Connecting-IP` behind Cloudflare; empty = the connection's source IP. |
 | `networkPolicy.enabled` | `false` | Only the proxy (or the ingress controller) reaches the routed ports, only api/mcp reach zoekt. Needs a CNI that enforces NetworkPolicy. |
 | `networkPolicy.ingressNamespaceSelector` | `kubernetes.io/metadata.name: ingress-nginx` | Namespace selector of your ingress controller. |
