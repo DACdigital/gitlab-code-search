@@ -1,0 +1,82 @@
+# Checks on every pull request, and as the first job of every release run (release.yml), with the same commands as `make check`, `make lint test build-go`,
+# `make test-web build-web` and `tools/verify-helm.sh`, each in the pinned image the Makefile uses.
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container:
+      image: zricethezav/gitleaks:v8.30.1   # same pinned version as scripts/checks/secrets.sh
+      options: --entrypoint ""
+    steps:
+      - run: apk add --no-cache bash make python3 git >/dev/null
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the secret scan reads the full history
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: make check
+
+  go:
+    runs-on: ubuntu-latest
+    container: golang:1.27.4-alpine3.24   # same pinned version as GO_IMAGE in the Makefile
+    env:
+      CGO_ENABLED: "0"
+      GOFLAGS: -buildvcs=false
+    steps:
+      - run: apk add --no-cache git   # indexer fetch tests run the git binary
+      - uses: actions/checkout@v7
+      - run: test -z "$(gofmt -l indexer api mcp internal)" || { gofmt -l indexer api mcp internal; echo "run make fmt"; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - run: for s in indexer api mcp; do go build -trimpath -o bin/$s ./$s; done
+
+  web:
+    runs-on: ubuntu-latest
+    container: node:24.23.0-alpine3.25   # same pinned version as NODE_IMAGE in the Makefile
+    steps:
+      - uses: actions/checkout@v7
+      - working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - run: node landing/build.mjs
+
+  helm:
+    runs-on: ubuntu-latest
+    container:
+      image: alpine/helm:3.19.0@sha256:aef9b56f64e866207d9591d0abd8f6d767b36aadd12edf68f8a719716d9d29c9  # = HELM_IMAGE in tools/verify-helm.sh
+      options: --entrypoint ""
+    steps:
+      - run: apk add --no-cache bash caddy >/dev/null
+      - uses: actions/checkout@v7
+      - run: bash tools/verify-helm.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helm-rendered
+          path: .cache/helm/
+          retention-days: 7
+
+  kubeconform:
+    needs: helm
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/yannh/kubeconform:v0.7.0-alpine@sha256:8f0eeaaa96ba27ba1500b0e4b1c215acc358d159c62a7ecae58d7a03403287b0  # = KUBECONFORM_IMAGE in tools/verify-helm.sh
+      options: --entrypoint ""
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: helm-rendered
+          path: rendered
+      - run: /kubeconform -strict -summary -kubernetes-version 1.31.0 rendered/*.yaml
