@@ -79,4 +79,9 @@ jobs:
         with:
           name: helm-rendered
           path: rendered
-      - run: /kubeconform -strict -summary -kubernetes-version 1.31.0 rendered/*.yaml
+      # CRD schemas (the Traefik Middleware): same location as CRD_SCHEMAS in tools/verify-helm.sh.
+      - run: >-
+          /kubeconform -strict -summary -kubernetes-version 1.31.0
+          -schema-location default
+          -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          rendered/*.yaml
