@@ -1,46 +1,7 @@
-// Landing page progressive enhancement (GIT-15): theme toggle, mobile menu, copy buttons.
-// The page is fully readable without this file.
+// Landing page progressive enhancement: mobile menu, copy buttons, install tabs.
+// The page is fully readable without this file (both install methods are shown one after another).
 (function () {
   "use strict";
-  var KEY = "gcs-theme"; // same key as /app (GIT-7 §10.1)
-  var root = document.documentElement;
-  var NEXT = { system: "light", light: "dark", dark: "system" };
-
-  function readMode() {
-    try {
-      var t = localStorage.getItem(KEY);
-      return t === "light" || t === "dark" ? t : "system";
-    } catch (e) { return "system"; }
-  }
-  function applyMode(mode) {
-    if (mode === "system") root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", mode);
-  }
-
-  // Theme toggle: System -> Light -> Dark; icon, aria-label and title name the current mode.
-  var toggle = document.querySelector(".theme-toggle");
-  if (toggle) {
-    var show = function (mode) {
-      var label = "Theme: " + mode;
-      toggle.setAttribute("data-mode", mode);
-      toggle.setAttribute("aria-label", label);
-      toggle.setAttribute("title", label);
-    };
-    var current = readMode();
-    show(current);
-    toggle.hidden = false;
-    toggle.addEventListener("click", function () {
-      var mode = current = NEXT[current];
-      try {
-        localStorage.setItem(KEY, mode);
-      } catch (e) {}
-      applyMode(mode);
-      show(mode);
-    });
-    window.addEventListener("storage", function (e) {
-      if (e.key === KEY) { current = readMode(); applyMode(current); show(current); }
-    });
-  }
 
   // Mobile menu (< 768px).
   var menuBtn = document.querySelector(".menu-btn");
@@ -59,7 +20,33 @@
     });
   }
 
-  // Copy buttons: label changes to "Copied" for 2 s.
+  // Install tabs (WAI-ARIA tabs pattern: arrow keys move between tabs).
+  Array.prototype.forEach.call(document.querySelectorAll("[data-tabs]"), function (box) {
+    var list = box.querySelector("[role=tablist]");
+    var tabs = Array.prototype.slice.call(box.querySelectorAll("[role=tab]"));
+    var select = function (tab, focus) {
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+      });
+      if (focus) tab.focus();
+    };
+    list.hidden = false;
+    box.classList.add("js-tabs");
+    Array.prototype.forEach.call(box.querySelectorAll(".tab-panel > h3"), function (h) { h.hidden = true; });
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener("click", function () { select(tab, false); });
+      tab.addEventListener("keydown", function (e) {
+        var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (d) { e.preventDefault(); select(tabs[(i + d + tabs.length) % tabs.length], true); }
+      });
+    });
+    select(tabs[0], false);
+  });
+
+  // Copy buttons: label changes to "Copied" for 2 s. Comment lines are copied too (they are shell comments).
   if (navigator.clipboard && window.isSecureContext) {
     Array.prototype.forEach.call(document.querySelectorAll(".copy-btn"), function (btn) {
       var pre = btn.parentNode.querySelector("pre");

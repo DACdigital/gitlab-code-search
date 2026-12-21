@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Tokens check (knowledge seed #1, owner of tokens: GIT-7 §10).
 
-- `shared/tokens.css` is the only file that defines design tokens (CSS custom properties).
+- `shared/tokens.css` (web app) and `landing/src/brand.css` (landing page, DAC.digital brand) are
+  the only files that define design tokens (CSS custom properties).
   Component-private custom properties are allowed only with the `--_` prefix.
 - Every `var(--x)` used anywhere in the sources is defined in `shared/tokens.css`
-  (or is a `--_` private property defined somewhere in the sources).
+  or `landing/src/brand.css` (or is a `--_` private property defined somewhere in the sources).
 """
 import re
 
 from checklib import Report, line_of, parse_args, read_text, walk
 
 TOKENS = "shared/tokens.css"
+BRAND = "landing/src/brand.css"
 EXTS = {".css", ".scss", ".sass", ".less", ".html", ".htm", ".svg", ".js", ".mjs", ".cjs",
         ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro"}
 DEF_RE = re.compile(r"""(?<![\w-])['"]?(--[A-Za-z0-9_-]+)['"]?\s*:""")
@@ -37,12 +39,14 @@ def main():
         defined = {m.group(1) for m in DEF_RE.finditer(files[TOKENS])}
         if not defined:
             r.fail(TOKENS, "defines no custom properties")
+    if BRAND in files:
+        defined |= {m.group(1) for m in DEF_RE.finditer(files[BRAND])}
     for rp, t in files.items():
         for m in DEF_RE.finditer(t):
             name = m.group(1)
             if name.startswith("--_"):
                 private.add(name)
-            elif rp != TOKENS:
+            elif rp not in (TOKENS, BRAND):
                 r.fail(f"{rp}:{line_of(t, m.start())}",
                        f"defines token {name}; only {TOKENS} may define tokens "
                        f"(owner GIT-7 §10). Use var({name}) or a private --_ name")

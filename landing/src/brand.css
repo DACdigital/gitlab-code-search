@@ -1,0 +1,76 @@
+/* DAC.digital brand tokens for the landing page (DAC.digital design system: colors, type, spacing).
+ * The landing page is the project's public face and follows the DAC.digital brand; the web app
+ * (/app) keeps its own tokens in shared/tokens.css. Nunito Sans is self-hosted (SIL OFL 1.1,
+ * fonts/OFL.txt) because the page loads nothing from another origin. */
+@font-face {
+  font-family: "Nunito Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url("../fonts/nunito-sans-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Nunito Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url("../fonts/nunito-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  /* Brand hues */
+  --dac-orange: #FF5500;
+  --dac-pink: #FF00FF;
+  --dac-cool-blue: #1982FF;
+  --dac-turquoise: #00B9C3;
+  --dac-ice-blue: #BEEBFF;
+
+  /* Neutrals */
+  --dac-ink: #2D2D2D;
+  --dac-ink-soft: #4A4A4A;
+  --dac-muted: #6B6B6B;
+  --dac-line: #E4E4E4;
+  --dac-surface: #FFFFFF;
+  --dac-surface-2: #F6F6F7;
+  --dac-surface-3: #EDEDEF;
+  --dac-code-bg: #2D2D2D;
+  --dac-code-text: #F6F6F7;
+  --dac-code-muted: #ABABAB;
+
+  /* Text that must stay readable (WCAG AA) on white: the darker end of the brand orange */
+  --dac-orange-text: #C94300;
+
+  /* Signature gradient: accents only, never a page wash */
+  --dac-gradient: linear-gradient(120deg, #FF5308 0%, #FF27B8 100%);
+
+  /* Type: one family, large text semibold */
+  --dac-font: "Nunito Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --dac-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+  --dac-fs-h1: 56px;
+  --dac-fs-h2: 36px;
+  --dac-fs-h3: 22px;
+  --dac-fs-p-big: 21px;
+  --dac-fs-p: 17px;
+  --dac-fs-small: 15px;
+  --dac-fs-caption: 13px;
+  --dac-tracking-tight: -0.01em;
+  --dac-tracking-label: 0.08em;
+
+  /* Spacing (4px base), radii, focus */
+  --dac-space-1: 4px;
+  --dac-space-2: 8px;
+  --dac-space-3: 12px;
+  --dac-space-4: 16px;
+  --dac-space-5: 24px;
+  --dac-space-6: 32px;
+  --dac-space-7: 48px;
+  --dac-space-8: 64px;
+  --dac-space-9: 96px;
+  --dac-radius-sm: 4px;
+  --dac-radius-md: 8px;
+  --dac-radius-pill: 999px;
+  --dac-focus-ring: color-mix(in srgb, #FF5500 55%, transparent);
+  --dac-container: 1180px;
+}
