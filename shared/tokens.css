@@ -1,6 +1,6 @@
 /*
  * Design tokens for / (landing) and /app (web app).
- * Owner: GIT-7 spec §10 (knowledge/decisions/shared-artifacts.md). This file is a verbatim
+ * Owner: GIT-7 spec §10. This file is a verbatim
  * transcription of that section; change values there first, never here alone.
  * Breakpoints (§10.6) are constants, not properties: md 768px, lg 1024px, xl 1280px (min-width).
  * Checked by scripts/checks/tokens.py and scripts/checks/contrast.py.

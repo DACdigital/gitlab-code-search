@@ -5,9 +5,8 @@ Deploys the same seven components with the same routing as the compose stack:
 in [docs/architecture.md](../../../docs/architecture.md). Every option is documented in
 [values.yaml](values.yaml).
 
-> No Kubernetes cluster exists in this environment ([scope](../../../knowledge/environment/scope.md)).
 > The chart is validated by `helm lint`, `helm template`, `kubeconform` and a Docker runtime smoke test
-> (see [Validation](#validation)), but it has never been installed on a cluster.
+> (see [Validation](#validation)), and runs in production at DAC.digital.
 
 ## Components
 
@@ -76,7 +75,7 @@ helm install gcs deploy/helm/gitlab-code-search \
 Then, in GitLab, set the OAuth application's redirect URI to `<publicUrl>/app/api/auth/callback`
 and the system hook URL to `<publicUrl>/hooks/gitlab` (the post-install notes print both).
 `gitlab.url` must be GitLab's `external_url`
-([pitfall](../../../knowledge/pitfalls/oauth-gitlab-host.md)). Set `gitlab.internalUrl` if pods
+(sign-in otherwise ends on the GitLab dashboard). Set `gitlab.internalUrl` if pods
 reach GitLab under another address.
 
 ## Validation

@@ -1,14 +1,12 @@
 # Harness checks run by scripts/check.sh, in this order. Format: <name> <fast|slow> <description>
 # <name> is scripts/checks/<name>.py or scripts/checks/<name>.sh and must accept --root DIR.
 # fast = also run by the pre-commit hook. Every check needs a bad-* fixture in scripts/checks/fixtures/<name>/.
-# How to add one: knowledge/procedures/adding-a-check.md
+# How to add one: write scripts/checks/<name>.py (see checklib.py), a bad-* fixture, and a line here.
 secrets   slow  Secret scan of working tree and git history with gitleaks (seed #4)
 tokens    fast  shared/tokens.css is the only token definition; every var(--x) is defined (seed #1)
 contrast  fast  WCAG contrast of the token pairs in both themes (seed #2)
 svg_layout fast SVG diagrams: inside the viewBox, no overlaps, labels fit their boxes (seed #2)
-harness   fast  CLAUDE.md, knowledge/, .claude/: links, unique titles, index, size budgets
 content   fast  English only; no external CDN/tracker URLs in web and landing sources
-watchdog  fast  Installed GitLab watchdog matches tools/gitlab-watchdog.sh on develop (GIT-22)
 config_vars fast  .env.example is the one list of config names; compose and Go use only declared vars; secrets empty (GIT-6)
 zoekt_version fast  go.mod and zoekt.Dockerfile pin the same Zoekt version (GIT-9, ADR-1)
 dockerfiles fast  Dockerfiles: base images pinned by digest, numeric non-root USER, no baked-in secrets; compose names every built image (GIT-16)

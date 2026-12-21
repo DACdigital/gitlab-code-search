@@ -1,12 +1,11 @@
 # GitLab Code Search
 
-> **Where things live (DAC):** this repository builds the images
-> (`ghcr.io/dacdigital/gitlab-code-search/<service>:<short-sha>`) and publishes
-> the Helm chart to its Helm package registry (`/api/v4/projects/2506/packages/helm/stable`) on `master`.
-> Production (code-search.dac.digital, cluster the production cluster) is deployed from
-> [gitlab-code-search-deployment](https://gitlab.example.com/infra/gitlab-code-search-deployment)
-> on gitlab.com: it pins the chart version and `image.tag` and deploys through the GitLab agent.
-> Bump `version` in `deploy/helm/gitlab-code-search/Chart.yaml` on every chart change.
+[![Release](https://github.com/DACdigital/gitlab-code-search/actions/workflows/release.yml/badge.svg)](https://github.com/DACdigital/gitlab-code-search/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Website: **[code-search.dac.digital](https://code-search.dac.digital)** · Built and maintained by
+[DAC.digital](https://dac.digital).
+
 
 Fast, permission-aware code search for **GitLab CE**, self-hosted next to your GitLab. You sign in with
 GitLab and search every repository you may read, using literal text or regular expressions with
@@ -105,11 +104,12 @@ Full guide: **[docs/install.md](docs/install.md)**. In short:
      Allow requests to the local network from system hooks*.
 2. **Docker Compose:**
    ```sh
-   cp .env.example ~/.secrets/gcs.env          # set PUBLIC_URL, GITLAB_URL, the five secrets, HTTP_BIND
-   make images ENV_FILE=~/.secrets/gcs.env
-   make up ENV_FILE=~/.secrets/gcs.env         # proxy on HTTP_BIND:HTTP_PORT
+   cp .env.example ~/.secrets/gcs.env          # set PUBLIC_URL, GITLAB_URL, the five secrets, HTTP_BIND,
+                                               # IMAGE_REGISTRY=ghcr.io/dacdigital/gitlab-code-search, IMAGE_TAG=<release>
+   docker compose --env-file ~/.secrets/gcs.env -f deploy/compose/docker-compose.yml pull
+   docker compose --env-file ~/.secrets/gcs.env -f deploy/compose/docker-compose.yml up -d --no-build --wait
    ```
-   **Helm:** `helm install gcs deploy/helm/gitlab-code-search --set publicUrl=… --set gitlab.url=… --set secrets.existingSecret=…`
+   **Helm:** `helm install gcs oci://ghcr.io/dacdigital/charts/gitlab-code-search --version <release> --set publicUrl=… --set gitlab.url=… --set secrets.existingSecret=…`
    ([install § 5](docs/install.md#5-install-with-helm), [chart README](deploy/helm/gitlab-code-search/README.md)).
 3. **System hook** to `PUBLIC_URL/hooks/gitlab` with secret token `GITLAB_HOOK_SECRET` and push, tag push
    and repository update events, created in the admin UI or with
@@ -177,9 +177,8 @@ Unit tests run against a fake GitLab that encodes the same access matrix and a r
 (`go test ./...`). More end-to-end scripts for single components are in `tools/` (`verify-indexer.sh`,
 `verify-hooks.sh`, `verify-search.sh`, `verify-mcp.sh`, `verify-compose.sh`).
 
-Contributing: branch from `develop` (`feature/GIT-<n>-<slug>`), `make check` green, merge request into
-`develop`. `master` changes only through release MRs. Agent rules: [CLAUDE.md](CLAUDE.md) and
-[knowledge/](knowledge/README.md).
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). In short: fork, branch from `main`, keep
+`make check` green and open a pull request.
 
 ## Documentation map
 

@@ -18,7 +18,7 @@ publicUrl: ""
 
 gitlab:
   # -- Browser-facing GitLab base URL. Must be GitLab's external_url (same host), or sign-in ends
-  # on the GitLab dashboard (knowledge/pitfalls/oauth-gitlab-host.md). [GITLAB_URL] (required)
+  # on the GitLab dashboard. [GITLAB_URL] (required)
   url: ""
   # -- Server-to-server GitLab base URL as pods reach it; empty = gitlab.url. [GITLAB_INTERNAL_URL]
   internalUrl: ""
@@ -50,11 +50,12 @@ secrets:
     gitlabIndexerToken: GITLAB_INDEXER_TOKEN
     gitlabHookSecret: GITLAB_HOOK_SECRET
 
-# Images: <registry>/<component repository>:<tag>, the names `make images` builds
-# (IMAGE_REGISTRY / IMAGE_TAG in docs/deploy.md). Push them to a registry the cluster can pull from.
+# Images: <registry>/<component repository>:<tag>. The defaults are the public release images on
+# GitHub Container Registry; point registry at your own when you build them (`make images`,
+# IMAGE_REGISTRY / IMAGE_TAG in docs/deploy.md).
 image:
   # -- Image name prefix. [IMAGE_REGISTRY]
-  registry: gitlab-code-search
+  registry: ghcr.io/dacdigital/gitlab-code-search
   # -- Tag for every component. Empty = Chart.appVersion. [IMAGE_TAG]
   tag: ""
   pullPolicy: IfNotPresent

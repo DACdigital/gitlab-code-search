@@ -1,4 +1,4 @@
-# Entry points. Harness checks: GIT-24 (knowledge/procedures/adding-a-check.md).
+# Entry points. Harness checks: GIT-24.
 # Product targets: GIT-6 (docs/architecture.md, ADR-8). Toolchains missing on the host run in
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
 .PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes helm-check test test-web lint fmt up down logs ps e2e e2e-stable clean

@@ -49,7 +49,7 @@ def main():
             active[name] = n
         if SECRET.search(name) and value:
             r.fail(f".env.example:{n}", f"{name} is a secret and must be empty here; real values go to "
-                   "Paperclip secrets or ~/.secrets (knowledge/decisions/credentials.md)")
+                   "your secret store or a local, uncommitted .env")
 
     used_by_compose = set()
     n_compose = 0

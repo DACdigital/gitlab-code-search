@@ -305,8 +305,7 @@ func TestBlobURL(t *testing.T) {
 	}
 }
 
-// TestOpenAPIMatchesLimits keeps docs/openapi.yaml in sync with the limits in this package
-// (knowledge/procedures/machine-check-numeric-specs.md).
+// TestOpenAPIMatchesLimits keeps docs/openapi.yaml in sync with the limits in this package.
 func TestOpenAPIMatchesLimits(t *testing.T) {
 	spec, err := os.ReadFile("../../docs/openapi.yaml")
 	if err != nil {

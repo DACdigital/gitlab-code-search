@@ -1,7 +1,7 @@
 # Architecture (ADR set) — GitLab Code Search
 
 Owner: GIT-6. This file is the single source for the **repo layout, service boundaries, routing and
-config variable names** (see [knowledge/decisions/shared-artifacts.md](../knowledge/decisions/shared-artifacts.md)).
+config variable names**.
 Change it only by MR; issues that need a new variable or route add it here and in `.env.example`
 in the same MR.
 
@@ -120,7 +120,7 @@ leaves the API or MCP server.
    `/app/api/search` and `/app/api/file` also accept `Authorization: Bearer <GitLab token>`
    (scripts, `tools/verify-search.sh`; no cookie, so no CSRF exposure; GIT-12). MCP takes `Authorization: Bearer <GitLab PAT or OAuth token>` on every request (stdio mode: `GITLAB_TOKEN`; GIT-13, [mcp.md](mcp.md)).
    `GET /api/v4/user` with that token: `401` means unauthenticated. That covers blocked users,
-   whose PAT GitLab rejects (see [knowledge/pitfalls/blocked-user-auth.md](../knowledge/pitfalls/blocked-user-auth.md)),
+   whose PAT GitLab rejects,
    and revoked or expired tokens. There is **no anonymous search**: no session means `401`.
 2. **Readable-project set** R(user), with the user's token:
    - `is_admin` → every indexed project;
@@ -226,14 +226,14 @@ leaves the API or MCP server.
   - **Observability:** `/status` adds `hook_events` (`<event>/<action>` counts) and
     `hook_queue`. `/metrics` adds `gcs_indexer_hook_events_total{event,action}`,
     `gcs_indexer_hook_queue{state}` and `gcs_indexer_hook_syncs_total{result}`.
-  - GitLab must allow local requests from hooks. It already does here
-    ([knowledge/environment/gitlab.md](../knowledge/environment/gitlab.md)).
+  - GitLab must allow local requests from hooks (Admin Area → Settings → Network → Outbound
+    requests) when the hook URL is on a private network.
   - On this VM, the proxy must listen on the Tailscale IP (`HTTP_BIND=192.0.2.10`) so the
     GitLab container can reach it.
   - End-to-end check against the local GitLab: `tools/verify-hooks.sh`.
 - **Network:** server-to-server calls use `GITLAB_INTERNAL_URL` (defaults to `GITLAB_URL`). Browser
   redirects and result links always use `GITLAB_URL`. MagicDNS names do not resolve inside
-  containers here ([knowledge/procedures/ci-runner.md](../knowledge/procedures/ci-runner.md)), so dev
+  containers here, so dev
   sets `GITLAB_INTERNAL_URL=http://192.0.2.10`. Clone URLs from the API are rewritten onto
   `GITLAB_INTERNAL_URL`, and the token is sent as an HTTP header, never put in a URL or on disk.
 
@@ -243,8 +243,8 @@ leaves the API or MCP server.
   and nothing is hardcoded. `.env.example` lists every variable; compose passes each service
   **only the variables it needs** (the indexer's admin token never reaches the API or MCP).
 - Services fail fast at startup when a required variable is missing, and never log secret values.
-- Secrets (`*_SECRET`, `*_TOKEN`) are empty in `.env.example`. Real values live in Paperclip
-  secrets or in `~/.secrets` (0600), never in the repo ([knowledge/decisions/credentials.md](../knowledge/decisions/credentials.md)).
+- Secrets (`*_SECRET`, `*_TOKEN`) are empty in `.env.example`. Real values live in your secret
+  store or a local, uncommitted `.env`, never in the repo.
 - Commented lines (`# NAME=`) in `.env.example` are variables a service reads but the operator
   normally does not set (container-internal paths, stdio-only).
 - **Check:** `scripts/checks/config_vars.py` (`make check`):

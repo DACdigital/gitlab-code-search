@@ -77,7 +77,7 @@ Every variable is in `.env.example` (ADR-7). The minimum for a working product:
 | `GITLAB_URL` | `http://gitlab.example.com` | **Must be GitLab's `external_url`**, see below |
 | `GITLAB_INTERNAL_URL` | `http://192.0.2.10` | How containers reach GitLab (MagicDNS does not resolve inside containers) |
 | `HTTP_BIND` / `HTTP_PORT` | `192.0.2.10` / `8080` | Bind to an address GitLab can reach, so hooks work |
-| `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | secret | GitLab OAuth app ([procedure](../knowledge/procedures/gitlab-oauth-app.md)) |
+| `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | secret | GitLab OAuth app ([install guide](install.md)) |
 | `SESSION_SECRET` | secret | `openssl rand -base64 32` |
 | `GITLAB_INDEXER_TOKEN` | secret | Admin PAT, `read_api` + `read_repository` |
 | `GITLAB_HOOK_SECRET` | secret | Same value as the system hook's secret token |

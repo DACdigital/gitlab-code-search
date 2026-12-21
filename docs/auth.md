@@ -84,8 +84,7 @@ instead of the cookie; see `docs/openapi.yaml`. A token GitLab rejects there end
   trusted, so users see the real consent screen (denied consent can be tested).
 - **Redirect URIs:** `http://localhost:8080/app/api/auth/callback` and
   `http://192.0.2.10:8080/app/api/auth/callback`.
-- **Credentials:** Paperclip secrets `gitlab/oauth-dev-client-id` and
-  `gitlab/oauth-dev-client-secret`, never the repo. Put them into `.env` as `OAUTH_CLIENT_ID`
+- **Credentials:** keep them in your secret store, never in the repo. Put them into `.env` as `OAUTH_CLIENT_ID`
   and `OAUTH_CLIENT_SECRET`.
-- **Recreate it:** follow
-  [knowledge/procedures/gitlab-oauth-app.md](../knowledge/procedures/gitlab-oauth-app.md).
+- **Recreate it:** create it in Admin Area → Applications with the scopes and redirect URIs above
+  (see [install.md](install.md) for the production settings).

@@ -87,10 +87,10 @@ GitLab itself is backed up with GitLab's own tools; the product stores nothing G
 
 ## Upgrades
 
-1. Read the release notes (MRs merged into `master` since your version). New variables appear in
+1. Read the release notes (https://github.com/DACdigital/gitlab-code-search/releases). New variables appear in
    `.env.example` and [configuration.md](configuration.md) with working defaults.
-2. Get the new version: `git fetch && git checkout <tag or master>`, then `make images ENV_FILE=$ENV`
-   (or set `IMAGE_TAG` to the new version and `dc pull`).
+2. Get the new version: `git fetch && git checkout <tag>` and set `IMAGE_TAG` to the new
+   version, then `dc pull` (or `make images ENV_FILE=$ENV` for your own builds).
 3. `make up ENV_FILE=$ENV`. Compose recreates only the changed containers and waits for health. The
    volumes stay, so users stay signed in and the index is reused.
 4. If a release changes the index layout (the indexer's `shard_schema`), the indexer rebuilds every
@@ -160,7 +160,7 @@ when needed, because large generated files bloat the index.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| After GitLab sign-in the browser stays on the GitLab dashboard | `GITLAB_URL` is not GitLab's `external_url` (for example the IP) | Set `GITLAB_URL` to the exact `external_url`; use `GITLAB_INTERNAL_URL` for the container route ([pitfall](../knowledge/pitfalls/oauth-gitlab-host.md)). |
+| After GitLab sign-in the browser stays on the GitLab dashboard | `GITLAB_URL` is not GitLab's `external_url` (for example the IP) | Set `GITLAB_URL` to the exact `external_url`; use `GITLAB_INTERNAL_URL` for the container route. |
 | GitLab says "The redirect URI included is not valid" | The OAuth app's redirect URI differs from `PUBLIC_URL/app/api/auth/callback` | Fix the redirect URI on the application or `PUBLIC_URL` (scheme, host, port, no trailing slash). |
 | Back on `/app/?login_error=<code>` | See the code | `access_denied`: the user declined. `authorization_failed`: scope not enabled on the app or wrong client. `invalid_state`: cookie lost or expired; retry, check that `PUBLIC_URL` is the address in the browser. `token_exchange_failed`: wrong `OAUTH_CLIENT_SECRET`. `gitlab_unavailable`: the api cannot reach `GITLAB_INTERNAL_URL`. Full list: [auth.md](auth.md#login_error-codes). |
 | Signed in, but every search is empty | The index is empty or still building | Indexer `/status`: `resync_enabled: false` = no token; `running: true` = first resync still going; `last.failed > 0` = see the logs. |

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate the Helm chart without a cluster (GIT-17; no Kubernetes here: knowledge/environment/scope.md).
+# Validate the Helm chart without a cluster (GIT-17).
 #   tools/verify-helm.sh            (or `make helm-check`)
 # For every deploy/helm/gitlab-code-search/ci/*-values.yaml: `helm lint --strict`, `helm template`,
 # `kubeconform -strict` against the Kubernetes $KUBE_VERSION schemas, and `caddy validate` of the
@@ -7,7 +7,7 @@
 # Uses local helm/kubeconform/caddy if installed, otherwise the pinned images below (Docker).
 # kubeconform downloads the JSON schemas from GitHub on first use (cached in .cache/kubeconform).
 # Without the binary and without Docker a step prints SKIP (CI runs kubeconform in its own job on
-# the rendered manifests, see .gitlab-ci.yml).
+# the rendered manifests, see .github/workflows/ci.yml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

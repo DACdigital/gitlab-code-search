@@ -41,4 +41,4 @@ argument (`--grep=search.UI`, not `--grep "search UI"`).
 | `06-sync` | Ensures the system hook to `PUBLIC_URL/hooks/gitlab` (what `indexer register-hook` creates) and a scratch project `acme/e2e-sync` (private, dev-alice Developer, so fixture SHAs never change). Commits a new marker: searchable by alice within 60 s with the right path and commit, invisible to carol; deletes it: gone within 60 s. |
 
 Results from projects outside `acme/` and `admin-user/` are ignored where noted: this repo itself
-contains the marker strings (knowledge/pitfalls/zoekt-results.md).
+contains the marker strings.

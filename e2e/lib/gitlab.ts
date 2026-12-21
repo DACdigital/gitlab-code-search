@@ -25,7 +25,7 @@ export async function signInWithGitLab(page: Page, name: string): Promise<URL> {
   await page.locator('button[type="submit"], input[type="submit"]').first().click();
   await page.waitForURL((u) => u.pathname.startsWith("/oauth/authorize") || u.href.startsWith(`${env.baseURL}/app`));
   if (new URL(page.url()).pathname.startsWith("/oauth/authorize")) {
-    // knowledge/pitfalls/oauth-gitlab-host.md: Playwright's click() hangs on this button; a DOM click works.
+    // Playwright's click() hangs on this button; a DOM click works.
     await page.locator("[data-testid=authorization-button]").evaluate((b: HTMLElement) => b.click());
   }
   await page.waitForURL((u) => u.href.startsWith(`${env.baseURL}/app/`));

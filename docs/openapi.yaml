@@ -1,5 +1,5 @@
 openapi: 3.1.0
-# Owner: GIT-12 (search API contract, see knowledge/decisions/shared-artifacts.md).
+# Owner: GIT-12 (search API contract).
 # Sign-in routes are GIT-11's (docs/auth.md); they are listed here only for completeness.
 # The x-* numbers below are checked against the code by TestOpenAPIMatchesLimits
 # (internal/search/search_test.go).

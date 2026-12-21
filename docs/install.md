@@ -30,7 +30,7 @@ Decide these three values first. Every later step uses them.
 | Value | Example | Rule |
 |---|---|---|
 | `PUBLIC_URL` | `https://search.example.com` | The address users type for the product. No trailing slash. |
-| `GITLAB_URL` | `https://gitlab.example.com` | **Exactly GitLab's `external_url`** (same scheme and host). With another host (for example the IP), sign-in silently ends on the GitLab dashboard ([why](../knowledge/pitfalls/oauth-gitlab-host.md)). |
+| `GITLAB_URL` | `https://gitlab.example.com` | **Exactly GitLab's `external_url`** (same scheme and host). With another host (for example the IP), sign-in silently ends on the GitLab dashboard. |
 | `GITLAB_INTERNAL_URL` | `http://gitlab.internal:80` | Only if the containers reach GitLab under another address than browsers do (internal DNS, split horizon, no hairpin NAT). Empty = `GITLAB_URL`. |
 
 Derived from them:
@@ -122,8 +122,8 @@ integrations** too. You can add the product's host to the allowlist instead.
 Run on a host with Docker. The proxy is the only published port.
 
 ```sh
-git clone <this repository> gitlab-code-search && cd gitlab-code-search
-git checkout master                      # or a release tag
+git clone https://github.com/DACdigital/gitlab-code-search.git && cd gitlab-code-search
+git checkout v0.3.0                      # a release tag: https://github.com/DACdigital/gitlab-code-search/releases
 umask 077; mkdir -p ~/.secrets
 cp .env.example ~/.secrets/gcs.env       # keep the real env file outside the repo
 ```
@@ -142,21 +142,23 @@ SESSION_SECRET=...                        # 3.3
 GITLAB_INDEXER_TOKEN=...                  # 3.2
 GITLAB_HOOK_SECRET=...                    # 3.3
 COOKIE_SECURE=true                        # when PUBLIC_URL is https
+IMAGE_REGISTRY=ghcr.io/dacdigital/gitlab-code-search   # prebuilt release images
+IMAGE_TAG=0.3.0                           # the release you checked out
 ```
 
 Every other variable has a working default: [configuration.md](configuration.md).
 
-Build the images and start the stack:
+Pull the release images and start the stack:
 
 ```sh
-make images ENV_FILE=~/.secrets/gcs.env  # builds the 7 images (about 5 min the first time)
-make up ENV_FILE=~/.secrets/gcs.env      # returns when every healthcheck is green
-make ps ENV_FILE=~/.secrets/gcs.env
+docker compose --env-file ~/.secrets/gcs.env -f deploy/compose/docker-compose.yml pull
+docker compose --env-file ~/.secrets/gcs.env -f deploy/compose/docker-compose.yml up -d --no-build --wait
 ```
 
-Without make: `docker compose --env-file ~/.secrets/gcs.env -f deploy/compose/docker-compose.yml up -d --build --wait`.
-To deploy prebuilt images from your registry, set `IMAGE_REGISTRY` and `IMAGE_TAG` and run
-`docker compose … pull` and `up -d --no-build --wait` ([deploy.md](deploy.md)).
+`--wait` returns when every healthcheck is green. To build the images yourself instead, leave
+`IMAGE_REGISTRY` and `IMAGE_TAG` at their `.env.example` values and run
+`make images ENV_FILE=~/.secrets/gcs.env` (about 5 min the first time), then
+`make up ENV_FILE=~/.secrets/gcs.env` ([deploy.md](deploy.md)).
 
 **TLS.** The stack serves plain HTTP on `HTTP_BIND:HTTP_PORT`. For `https://` put your TLS
 terminator (nginx, Traefik, a load balancer) in front of it, pass the `Host` header through, and
@@ -171,13 +173,13 @@ The first full resync starts immediately. Follow it in `make logs` or step 7.
 ## 5. Install with Helm
 
 The chart in [deploy/helm/gitlab-code-search](../deploy/helm/gitlab-code-search/README.md) deploys
-the same images with the same routing. It has passed `helm lint`, `kubeconform` and a Docker
-runtime test, but has not been installed on a real cluster in this project (no Kubernetes here),
-so run a staging install first.
+the same images with the same routing. Each release publishes it as an OCI chart,
+`oci://ghcr.io/dacdigital/charts/gitlab-code-search`, whose defaults pull the release images from
+`ghcr.io/dacdigital/gitlab-code-search`.
 
-1. Build and push the images: `IMAGE_REGISTRY=registry.example.com/gcs IMAGE_TAG=1.0.0 make images`,
+1. (Optional) To run your own builds instead: `IMAGE_REGISTRY=registry.example.com/gcs IMAGE_TAG=1.0.0 make images`,
    then `docker compose --env-file .env.example -f deploy/compose/docker-compose.yml push` with the same two
-   variables set.
+   variables set, and add `--set image.registry=registry.example.com/gcs --set image.tag=1.0.0` below.
 2. Create the Secret (values from step 3):
    ```sh
    kubectl create namespace gcs
@@ -189,10 +191,9 @@ so run a staging install first.
    (`--from-file` keeps the values out of your shell history; write the files with `printf %s`, no newline.)
 3. Install:
    ```sh
-   helm install gcs deploy/helm/gitlab-code-search -n gcs \
+   helm install gcs oci://ghcr.io/dacdigital/charts/gitlab-code-search --version 0.3.0 -n gcs \
      --set publicUrl=https://search.example.com --set gitlab.url=https://gitlab.example.com \
      --set secrets.existingSecret=gcs-credentials \
-     --set image.registry=registry.example.com/gcs --set image.tag=1.0.0 \
      --set ingress.host=search.example.com --set api.cookieSecure=true \
      --set 'ingress.tls[0].secretName=gcs-tls' --set 'ingress.tls[0].hosts[0]=search.example.com'
    kubectl -n gcs get pods -w
