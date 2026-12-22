@@ -142,17 +142,32 @@ when needed, because large generated files bloat the index.
 - **Filtering happens inside the query.** Zoekt gets the allow-list of project IDs, so result counts
   and ranking never leak other repositories, and each result is checked again before it leaves the
   server. File contents are fetched from GitLab with the user's token.
-- **Fail closed.** GitLab unreachable → `503`, never unfiltered results. No anonymous search.
+- **Fail closed.** GitLab unreachable → `503`, never unfiltered results. No anonymous search. One
+  permission lookup may take up to 60 s in total (10 s per GitLab request), so users who see
+  thousands of projects are served, and a hung GitLab still fails closed.
 - **Caching:** the readable-project set per user for `PERMISSION_CACHE_TTL` (default 60 s), keyed by
-  a hash of the token. That is the longest a removed membership can still show results.
+  a hash of the token. That is the longest a removed membership can still show results. A token
+  GitLab rejected (`401`/`403`) is remembered for 30 s (bounded, also hashed), so retries and
+  floods of a bad token do not each reach GitLab; a value that cannot be a bearer token at all
+  (RFC 6750) is rejected without asking GitLab.
+- **Limits:** at most 4 concurrent searches per token in the API (`429` with `Retry-After`) and in
+  MCP (tool error). Zoekt replies are read up to 32 MiB (`502` "narrow the query" above that), and
+  files with lines over 16 KiB are indexed by name only, so one query cannot exhaust the 256 MiB
+  of the api or mcp container. Request bodies: 1 MiB on `/mcp`, 5 MiB on `/hooks/gitlab`; the Go
+  services drop slow clients (30 s to read a request, 2 min to write an api or mcp response,
+  idle keep-alive connections after 2 min).
+- **Index volume:** any GitLab user can create projects, so repositories over
+  `INDEXER_MAX_REPO_SIZE` (GitLab repository size or content to index, default 2 GiB) are not
+  indexed and are listed in the indexer's `/status` (`last.repos_too_large`).
 - **Credentials:** the indexer's admin token reaches only the indexer container. Users' GitLab
   tokens live server-side in the session store, encrypted with AES-256-GCM (`SESSION_SECRET`); the
   browser holds only a random session ID in an httpOnly, `SameSite=Lax` cookie (`Secure` with
   an https `PUBLIC_URL` or `COOKIE_SECURE=true`). Sign-out revokes the GitLab token. Sign-in is OAuth 2 with PKCE and `state`.
 - **MCP** takes a GitLab token per request (`Authorization: Bearer`, `read_api` is enough) and uses
   the same permission code as the API ([mcp.md](mcp.md)).
-- **Hooks** are authenticated by `GITLAB_HOOK_SECRET` (constant-time compare). The hook payload is
-  only a trigger: the indexer re-reads the project from GitLab before it acts.
+- **Hooks** are authenticated by `GITLAB_HOOK_SECRET` (constant-time compare; at least 16
+  characters, checked at startup). The hook payload is only a trigger: the indexer re-reads the
+  project from GitLab before it acts.
 - **Containers:** non-root (uid 10001), read-only root filesystem, all capabilities dropped,
   `no-new-privileges`, images pinned by digest, no secrets in images. Only the proxy is published.
   Zoekt, the indexer's admin endpoints (`/admin/resync`, `/status`, `/metrics`) and `/healthz` are
@@ -166,11 +181,11 @@ when needed, because large generated files bloat the index.
 | GitLab says "The redirect URI included is not valid" | The OAuth app's redirect URI differs from `PUBLIC_URL/app/api/auth/callback` | Fix the redirect URI on the application or `PUBLIC_URL` (scheme, host, port, no trailing slash). |
 | Back on `/app/?login_error=<code>` | See the code | `access_denied`: the user declined. `authorization_failed`: scope not enabled on the app or wrong client. `invalid_state`: cookie lost or expired; retry, check that `PUBLIC_URL` is the address in the browser. `token_exchange_failed`: wrong `OAUTH_CLIENT_SECRET`. `gitlab_unavailable`: the api cannot reach `GITLAB_INTERNAL_URL`. Full list: [auth.md](auth.md#login_error-codes). |
 | Signed in, but every search is empty | The index is empty or still building | Indexer `/status`: `resync_enabled: false` = no token; `running: true` = first resync still going; `last.failed > 0` = see the logs. |
-| Some projects never appear for anyone | Not indexed | Excluded on purpose (archived, empty, no default branch, repository disabled, marked for deletion), or `admin_token: false` (the indexer token is not an admin's). |
+| Some projects never appear for anyone | Not indexed | Excluded on purpose (archived, empty, no default branch, repository disabled, marked for deletion, over `INDEXER_MAX_REPO_SIZE`: see `last.repos_too_large` in `/status`), or `admin_token: false` (the indexer token is not an admin's). |
 | A user misses a project others see | GitLab permissions | Needs Reporter or higher on a private project (Guest is not enough), or the project must be public/internal with the repository enabled. Changes show after `PERMISSION_CACHE_TTL`. |
 | New commits appear only after up to an hour | Hooks do not arrive | GitLab hook log: connection refused/blocked → allow local requests ([install 3.5](install.md#35-network-settings-in-gitlab)), check `HTTP_BIND` and firewalls. `401` → hook secret differs from `GITLAB_HOOK_SECRET`; re-run `register-hook`. `503` → `GITLAB_HOOK_SECRET` empty. |
 | Search or MCP answers `503` | GitLab or Zoekt unreachable from api/mcp | Check `GITLAB_INTERNAL_URL` from inside the container: `dc exec api wget -S -qO- http://<gitlab-internal-host>/api/v4/version` (a `401` answer means reachable). Names that resolve on the host may not resolve in containers (for example Tailscale MagicDNS): use an IP or a resolvable name. |
 | MCP client gets `401` | Token missing, wrong header, expired or revoked, or the user is blocked | Send `Authorization: Bearer <token>` with `read_api`; test with the `curl` example in [mcp.md](mcp.md#client-configuration). |
 | `/status` shows `last.failed > 0`, indexer log has clone errors | Indexer token lacks `read_repository` or has expired | New token with `read_api` + `read_repository` ([rotate](#rotate-credentials)). |
-| A file is found by name but not by content | Larger than `INDEXER_MAX_FILE_SIZE` or binary | Raise the limit if needed, then run a [full resync](#full-resync). |
+| A file is found by name but not by content | Larger than `INDEXER_MAX_FILE_SIZE`, a line over 16 KiB (minified or generated), or binary | Raise `INDEXER_MAX_FILE_SIZE` if needed, then run a [full resync](#full-resync). The line limit is fixed. |
 | Volume or PVC full | Index outgrew the disk | Grow the volume; `gcs_indexer_shard_bytes` shows the index size. |
