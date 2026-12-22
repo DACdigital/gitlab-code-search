@@ -29,10 +29,14 @@ func TestFixtureMatrix(t *testing.T) {
 		"guest-bob":      {gt.Gamma.ID: true, gt.Beta.ID: true, gt.AlphaP.ID: false, gt.DeltaP.ID: false},
 		"outsider-carol": {gt.Gamma.ID: true, gt.Beta.ID: true, gt.AlphaP.ID: false, gt.DeltaP.ID: false},
 		"admin-user":     {gt.Gamma.ID: true, gt.Beta.ID: true, gt.AlphaP.ID: true, gt.DeltaP.ID: true},
+		// External Guest on an internal project: listed by GitLab, but no code (review finding).
+		"external-erin": {gt.Gamma.ID: true, gt.Beta.ID: false, gt.AlphaP.ID: false, gt.DeltaP.ID: false},
+		// is_admin without admin access for this token: a regular user.
+		"admin-nomode": {gt.Gamma.ID: true, gt.Beta.ID: true, gt.AlphaP.ID: false, gt.DeltaP.ID: false},
 	}
 	for _, u := range gt.Users {
 		a, err := r.Resolve(context.Background(), u.Token)
-		if u.Blocked {
+		if u.Blocked || u.ReadUserOnly {
 			if !errors.Is(err, ErrUnauthenticated) {
 				t.Errorf("%s: want ErrUnauthenticated, got %v", u.Username, err)
 			}
@@ -47,7 +51,7 @@ func TestFixtureMatrix(t *testing.T) {
 			}
 		}
 		ids, all := a.RepoIDs()
-		if all != u.Admin {
+		if all != (u.Admin && !u.NoAdminMode) {
 			t.Errorf("%s: all=%v", u.Username, all)
 		}
 		if !all {

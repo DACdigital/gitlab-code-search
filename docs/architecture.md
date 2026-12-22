@@ -123,13 +123,17 @@ leaves the API or MCP server.
    whose PAT GitLab rejects,
    and revoked or expired tokens. There is **no anonymous search**: no session means `401`.
 2. **Readable-project set** R(user), with the user's token:
-   - `is_admin` → every indexed project;
+   - `is_admin` **and** GitLab confirms admin access for this token (`GET /application/statistics`
+     answers `200`: the token has `read_api` or `api` and, with Admin Mode on, admin mode) → every
+     indexed project. An admin token without that (a `read_user`-only token, or Admin Mode off for
+     it) is resolved like any other user, or rejected when it cannot list projects;
    - otherwise R = A ∪ B, where
      - A = `GET /projects?min_access_level=20` (Reporter or higher, including inherited group
        membership) whose `repository_access_level` is not `disabled`;
-     - B = `GET /projects?visibility=public` and `visibility=internal` as seen by this user (GitLab
-       already hides internal projects from external users) whose `repository_access_level` is
-       `enabled`.
+     - B = `GET /projects?visibility=public` and `visibility=internal` as seen by this user, whose
+       `repository_access_level` is `enabled`. For **external users** (`external: true` in
+       `GET /user`) B has no internal list: GitLab still lists internal projects they are a member
+       of, even as Guest, but gives them code there only through membership, which A covers.
    - So a **Guest on a private project gets no code** (not in A, not in B). This matches the
      fixture matrix in `test/fixtures/README.md` (guest-bob, outsider-carol, blocked-dave).
 3. **Cache.** In memory, keyed by `sha256(token)` (never the token itself), TTL

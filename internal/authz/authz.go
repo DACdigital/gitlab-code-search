@@ -245,8 +245,9 @@ func (r *Resolver) store(k [32]byte, a *Access) {
 	}
 }
 
-// fetch asks GitLab, with the user's token: GET /user, then (non-admins) the member list
-// (Reporter+) and the public and internal lists as this user sees them.
+// fetch asks GitLab, with the user's token: GET /user, then (confirmed admins) nothing more, or
+// the member list (Reporter+) and the public and (not for external users) internal lists as this
+// user sees them.
 func (r *Resolver) fetch(ctx context.Context, token string) (*Access, error) {
 	c, err := gitlab.NewUser(r.cfg.GitLabURL, token, r.cfg.HTTPClient)
 	if err != nil {
@@ -260,7 +261,16 @@ func (r *Resolver) fetch(ctx context.Context, token string) (*Access, error) {
 		return nil, ErrUnauthenticated
 	}
 	if u.IsAdmin {
-		return newAccess(u, nil), nil
+		// is_admin alone is not enough: the token may lack read_api, or Admin Mode may be off for
+		// it. Without confirmed admin access the user is resolved like everyone else.
+		ok, err := c.HasAdminAccess(ctx)
+		if err != nil {
+			return nil, classify(err)
+		}
+		if ok {
+			return newAccess(u, nil), nil
+		}
+		u.IsAdmin = false
 	}
 	var (
 		wg   sync.WaitGroup
@@ -270,7 +280,12 @@ func (r *Resolver) fetch(ctx context.Context, token string) (*Access, error) {
 	filters := []url.Values{
 		{"min_access_level": {readerAccessLevel}},
 		{"visibility": {"public"}},
-		{"visibility": {"internal"}},
+	}
+	if !u.External {
+		// GitLab lists internal projects an external user is a member of (even as Guest), but
+		// gives them no code there: external users read internal projects only through
+		// membership, which the min_access_level list already covers.
+		filters = append(filters, url.Values{"visibility": {"internal"}})
 	}
 	for i, f := range filters {
 		wg.Add(1)

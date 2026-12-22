@@ -89,6 +89,8 @@ type User struct {
 	ID       int    `json:"id"`
 	Username string `json:"username"`
 	IsAdmin  bool   `json:"is_admin"`
+	// External users read internal projects only where they are members (GitLab's rule).
+	External bool   `json:"external"`
 	State    string `json:"state"`
 }
 
@@ -107,6 +109,23 @@ func (c *Client) CurrentUser(ctx context.Context) (*User, error) {
 		return nil, err
 	}
 	return &u, nil
+}
+
+// HasAdminAccess reports whether GitLab grants this token administrator access right now:
+// GET /application/statistics needs an admin user, a token with the api or read_api scope and,
+// on instances with Admin Mode, an admin-mode session or the admin_mode scope. is_admin from
+// GET /user says none of that (it is returned even to a read_user-only token). 403 means no.
+func (c *Client) HasAdminAccess(ctx context.Context) (bool, error) {
+	var stats map[string]any
+	_, err := c.get(ctx, "/application/statistics", nil, &stats)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ErrForbidden):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // ListAllProjects returns every project the token can see, using keyset pagination ordered by
