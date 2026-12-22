@@ -133,7 +133,15 @@ type Config struct {
 	GitLabURL  string        // server-to-server base URL (GITLAB_INTERNAL_URL)
 	TTL        time.Duration // PERMISSION_CACHE_TTL
 	MaxEntries int           // LRU bound; default 1000
-	HTTPClient *http.Client  // default: 10 s timeout
+	HTTPClient *http.Client  // default: 10 s timeout, which is the limit of each GitLab request
+	// FetchTimeout bounds one whole resolution (GET /user and every page of the project lists);
+	// default 60 s. Each request also has HTTPClient's timeout, so a user who sees thousands of
+	// projects (tens of pages) gets an answer while a hung GitLab still fails within this bound.
+	FetchTimeout time.Duration
+	// NegativeTTL is how long a token GitLab rejected (401/403) is answered from memory without
+	// asking GitLab again; default 30 s. MaxNegative bounds that cache; default 10000.
+	NegativeTTL time.Duration
+	MaxNegative int
 }
 
 // Resolver resolves and caches Access per token.
@@ -142,15 +150,58 @@ type Resolver struct {
 	now   func() time.Time
 	group singleflight.Group
 
-	mu    sync.Mutex
-	lru   *list.List // front = most recently used; values are *entry
-	items map[[32]byte]*list.Element
+	mu  sync.Mutex
+	pos lruCache // readable sets of accepted tokens
+	neg lruCache // tokens GitLab rejected; access is nil
 }
 
 type entry struct {
 	key     [32]byte
 	access  *Access
 	expires time.Time
+}
+
+// lruCache is a bounded LRU of entries keyed by token hash. The caller holds Resolver.mu.
+type lruCache struct {
+	max   int
+	lru   *list.List // front = most recently used; values are *entry
+	items map[[32]byte]*list.Element
+}
+
+func newLRU(max int) lruCache {
+	return lruCache{max: max, lru: list.New(), items: map[[32]byte]*list.Element{}}
+}
+
+// get returns the live entry of k, dropping it when it has expired.
+func (c *lruCache) get(k [32]byte, now time.Time) (*entry, bool) {
+	el, ok := c.items[k]
+	if !ok {
+		return nil, false
+	}
+	e := el.Value.(*entry)
+	if !now.Before(e.expires) {
+		c.del(k)
+		return nil, false
+	}
+	c.lru.MoveToFront(el)
+	return e, true
+}
+
+func (c *lruCache) put(k [32]byte, a *Access, expires time.Time) {
+	c.del(k)
+	c.items[k] = c.lru.PushFront(&entry{key: k, access: a, expires: expires})
+	for c.lru.Len() > c.max {
+		old := c.lru.Back()
+		c.lru.Remove(old)
+		delete(c.items, old.Value.(*entry).key)
+	}
+}
+
+func (c *lruCache) del(k [32]byte) {
+	if el, ok := c.items[k]; ok {
+		c.lru.Remove(el)
+		delete(c.items, k)
+	}
 }
 
 // NewResolver returns a Resolver. It does not contact GitLab.
@@ -167,7 +218,43 @@ func NewResolver(cfg Config) (*Resolver, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Resolver{cfg: cfg, now: time.Now, lru: list.New(), items: map[[32]byte]*list.Element{}}, nil
+	if cfg.FetchTimeout <= 0 {
+		cfg.FetchTimeout = 60 * time.Second
+	}
+	if cfg.NegativeTTL <= 0 {
+		cfg.NegativeTTL = 30 * time.Second
+	}
+	if cfg.MaxNegative <= 0 {
+		cfg.MaxNegative = 10000
+	}
+	return &Resolver{cfg: cfg, now: time.Now, pos: newLRU(cfg.MaxEntries), neg: newLRU(cfg.MaxNegative)}, nil
+}
+
+// wellFormed reports whether token can be a bearer token at all (RFC 6750 b64token, at most
+// 1024 bytes). Every GitLab token format (personal, project and group access tokens with or
+// without an instance-specific prefix, OAuth access tokens, CI job tokens) passes; anything else
+// would be rejected by GitLab anyway, so it is rejected here without a request.
+func wellFormed(token string) bool {
+	if token == "" || len(token) > 1024 {
+		return false
+	}
+	end := len(token)
+	for end > 0 && token[end-1] == '=' {
+		end--
+	}
+	if end == 0 {
+		return false
+	}
+	for i := 0; i < end; i++ {
+		c := token[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '.', c == '_', c == '~', c == '+', c == '/':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // key is the cache key: a hash, so tokens never sit in the cache as map keys.
@@ -175,74 +262,88 @@ func key(token string) [32]byte { return sha256.Sum256([]byte("gcs-authz\x00" + 
 
 // Resolve returns R(user) for token, from the cache if it is younger than the TTL.
 // Errors are ErrUnauthenticated or ErrUnavailable (wrapped).
+//
+// A token GitLab rejected is remembered for NegativeTTL, so a client retrying a revoked token,
+// or a flood of the same bad token, costs one GitLab request per NegativeTTL. A malformed token
+// never reaches GitLab. If ctx ends first, Resolve returns its error; the GitLab request goes on
+// for callers sharing it and its result is cached.
 func (r *Resolver) Resolve(ctx context.Context, token string) (*Access, error) {
-	if token == "" {
+	if !wellFormed(token) {
 		return nil, ErrUnauthenticated
 	}
 	k := key(token)
-	if a := r.cached(k); a != nil {
+	if a, rejected := r.cached(k); a != nil || rejected {
+		if rejected {
+			return nil, fmt.Errorf("%w: rejected by GitLab within the last %s", ErrUnauthenticated, r.cfg.NegativeTTL)
+		}
 		return a, nil
 	}
-	v, err, _ := r.group.Do(string(k[:]), func() (any, error) {
-		if a := r.cached(k); a != nil {
+	ch := r.group.DoChan(string(k[:]), func() (any, error) {
+		if a, rejected := r.cached(k); a != nil || rejected {
+			if rejected {
+				return nil, ErrUnauthenticated
+			}
 			return a, nil
 		}
 		// Detach from the first caller's cancellation: other callers share this result.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.HTTPClient.Timeout+5*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.FetchTimeout)
 		defer cancel()
 		a, err := r.fetch(ctx, token)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrUnauthenticated):
+			r.storeRejected(k)
 			return nil, err
+		case err != nil:
+			return nil, err // GitLab unavailable: never cached, the next call asks again
 		}
 		r.store(k, a)
 		return a, nil
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*Access), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, ctx.Err())
 	}
-	return v.(*Access), nil
 }
 
-// Forget drops the cached entry of token (sign-out, revoked token).
+// Forget drops the cached readable set of token (sign-out, revoked token). A remembered
+// rejection stays: Forget is what callers do after a rejection.
 func (r *Resolver) Forget(token string) {
 	k := key(token)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if el, ok := r.items[k]; ok {
-		r.lru.Remove(el)
-		delete(r.items, k)
-	}
+	r.pos.del(k)
 }
 
-func (r *Resolver) cached(k [32]byte) *Access {
+// cached returns the cached readable set of k, or rejected = true when GitLab rejected the token
+// within NegativeTTL.
+func (r *Resolver) cached(k [32]byte) (a *Access, rejected bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	el, ok := r.items[k]
-	if !ok {
-		return nil
+	now := r.now()
+	if e, ok := r.pos.get(k, now); ok {
+		return e.access, false
 	}
-	e := el.Value.(*entry)
-	if !r.now().Before(e.expires) {
-		r.lru.Remove(el)
-		delete(r.items, k)
-		return nil
-	}
-	r.lru.MoveToFront(el)
-	return e.access
+	_, rejected = r.neg.get(k, now)
+	return nil, rejected
 }
 
 func (r *Resolver) store(k [32]byte, a *Access) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if el, ok := r.items[k]; ok {
-		r.lru.Remove(el)
-	}
-	r.items[k] = r.lru.PushFront(&entry{key: k, access: a, expires: r.now().Add(r.cfg.TTL)})
-	for r.lru.Len() > r.cfg.MaxEntries {
-		old := r.lru.Back()
-		r.lru.Remove(old)
-		delete(r.items, old.Value.(*entry).key)
-	}
+	r.neg.del(k)
+	r.pos.put(k, a, r.now().Add(r.cfg.TTL))
+}
+
+func (r *Resolver) storeRejected(k [32]byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pos.del(k)
+	r.neg.put(k, nil, r.now().Add(r.cfg.NegativeTTL))
 }
 
 // fetch asks GitLab, with the user's token: GET /user, then (confirmed admins) nothing more, or
