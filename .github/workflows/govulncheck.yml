@@ -36,6 +36,11 @@ jobs:
           check-latest: false
           output-format: sarif
           output-file: govulncheck.sarif
+      # govulncheck can emit the same call stack twice for one finding, which code scanning rejects
+      # as invalid SARIF ("stacks contains duplicate item").
+      - run: |
+          jq '(.runs[].results[] | select(.stacks)) |= (.stacks |= unique)' govulncheck.sarif > dedup.sarif
+          mv dedup.sarif govulncheck.sarif
       - uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: govulncheck.sarif
