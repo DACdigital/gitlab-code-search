@@ -125,4 +125,11 @@ jobs:
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GH_ACTOR" --password-stdin
           helm package deploy/helm/gitlab-code-search \
             --version "$version" --app-version "$version" --destination /tmp/chart
-          helm push "/tmp/chart/gitlab-code-search-${version}.tgz" "$CHART_REPO"
+          # ghcr.io sometimes answers the tag step of a fresh push with "not found" (v0.3.1, v0.3.2);
+          # a retry a few seconds later succeeds.
+          for attempt in 1 2 3 4 5; do
+            helm push "/tmp/chart/gitlab-code-search-${version}.tgz" "$CHART_REPO" && exit 0
+            echo "::warning::helm push failed (attempt $attempt), retrying"
+            sleep $((attempt * 10))
+          done
+          exit 1
