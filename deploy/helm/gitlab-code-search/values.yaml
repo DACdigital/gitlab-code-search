@@ -263,10 +263,16 @@ ingress:
     sourceHeader: ""
 
 # -- Restrict traffic between pods: only the proxy (or the ingress controller namespace) may reach
-# the routed ports, and only api/mcp may reach zoekt-webserver. Needs a CNI that enforces NetworkPolicy.
+# the routed ports, only the proxy may reach the indexer port, and only api/mcp may reach
+# zoekt-webserver. On by default: without it any pod in the cluster can query zoekt-webserver
+# (the whole index, no authentication) and the indexer's admin endpoints. Needs a CNI that enforces
+# NetworkPolicy; disable it only if you restrict that traffic another way.
 networkPolicy:
-  enabled: false
+  enabled: true
   # -- Namespace selector of the ingress controller (who may reach the proxy / routed services).
-  ingressNamespaceSelector:
-    matchLabels:
-      kubernetes.io/metadata.name: ingress-nginx
+  # The default `{}` matches every namespace, so it works with any ingress controller; the routed
+  # ports are public anyway. Narrow it, e.g.
+  # `{matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}`. Without the proxy
+  # (`proxy.enabled: false`) this selector also reaches the indexer port, admin endpoints included,
+  # so narrow it then.
+  ingressNamespaceSelector: {}
