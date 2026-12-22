@@ -19,6 +19,11 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    ignore:
+      # The major of @types/node follows the Node runtime (node:24 in the Makefile, ci.yml and
+      # deploy/docker/static.Dockerfile): bump both by hand. Minor and patch updates still arrive.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
