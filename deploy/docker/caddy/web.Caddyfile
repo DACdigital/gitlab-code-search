@@ -1,8 +1,27 @@
 # Web app image (GIT-14 build, GIT-16 image): serves web/dist under /app (Vite base /app/).
 # The prefix is not stripped by the proxy, so this container can also be reached on its own.
+# SPA: any /app/* path that is not a file gets index.html (client-side routing, deep links), except
+# under /app/assets/, where a missing file is a plain 404 (never HTML in place of a script).
 {
 	auto_https off
 	admin off
+}
+
+(security_headers) {
+	# Security headers, with or without the proxy in front (it sets the same values, never a CSP).
+	# script-src: the sha256 of the inline theme script in web/index.html; the Vite build fails when
+	# it changes (shared/csp.mjs), and the browser checks serve the app with this header.
+	# img-src data: is for the empty favicon (`data:,`). Sign-in is a navigation to /app/api/auth/login
+	# and sign-out a fetch, so form-action 'self' and connect-src 'self' cover both.
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-9Utx7GvqvD4YW+bCdC4jeEBTB2oSTakC6NHa7rHFtPI='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy same-origin
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
 }
 
 :8080 {
@@ -11,12 +30,24 @@
 	handle_path /app/* {
 		root * /srv
 		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		try_files {path} /index.html
+		# Deferred, so a missing asset's 404 is not cached for a year.
+		header @assets {
+			Cache-Control "public, max-age=31536000, immutable"
+			defer
+		}
+		@spa {
+			not path /assets/*
+			not file
+		}
+		rewrite @spa /index.html
 		file_server
 	}
 	handle {
 		respond 404
 	}
-	header -Server
+	handle_errors {
+		import security_headers
+	}
+
+	import security_headers
 }

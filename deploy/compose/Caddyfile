@@ -32,7 +32,12 @@
 		reverse_proxy landing:8080
 	}
 
+	# The same values the web and landing images set themselves (deploy/docker/caddy/), so the
+	# deferred `header` block replaces them with identical ones. No CSP here: each static image sends
+	# its own policy (per-app script hashes), which a CSP here would overwrite.
 	header {
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy same-origin
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
 		X-Frame-Options DENY

@@ -65,6 +65,8 @@ data:
     	}
 
     	header {
+    		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    		Cross-Origin-Opener-Policy same-origin
     		X-Content-Type-Options nosniff
     		Referrer-Policy same-origin
     		X-Frame-Options DENY

@@ -15,6 +15,8 @@ COPY web/package.json web/package-lock.json ./web/
 RUN --mount=type=cache,target=/root/.npm \
     if [ "${SITE}" = web ]; then cd web && npm ci --no-audit --no-fund; fi
 COPY shared ./shared
+# The builds check index.html against the CSP in the image's Caddyfile (shared/csp.mjs).
+COPY deploy/docker/caddy ./deploy/docker/caddy
 COPY web ./web
 COPY landing ./landing
 RUN case "${SITE}" in web|landing) node ${SITE}/build.mjs ;; *) echo "SITE must be web or landing" >&2; exit 1 ;; esac \
