@@ -95,6 +95,8 @@ type Server struct {
 	Projects []Project
 	// Calls counts requests to /api/v4/user (cache tests).
 	Calls atomic.Int64
+	// Requests counts every request, including rejected ones.
+	Requests atomic.Int64
 	// Down makes every request fail with 502.
 	Down atomic.Bool
 }
@@ -148,6 +150,7 @@ func canReadCode(u User, p Project) bool {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	s.Requests.Add(1)
 	if s.Down.Load() {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
