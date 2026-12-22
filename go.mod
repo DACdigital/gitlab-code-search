@@ -3,9 +3,9 @@ module github.com/DACdigital/gitlab-code-search
 go 1.27
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/sourcegraph/zoekt v0.0.0-20261202210104-d3b208e5cdb0
-	go.etcd.io/bbolt v1.4.3
+	go.etcd.io/bbolt v1.5.1
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 )
