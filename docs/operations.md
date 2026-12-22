@@ -172,6 +172,16 @@ when needed, because large generated files bloat the index.
   `no-new-privileges`, images pinned by digest, no secrets in images. Only the proxy is published.
   Zoekt, the indexer's admin endpoints (`/admin/resync`, `/status`, `/metrics`) and `/healthz` are
   never routed. Use TLS in front of the proxy for anything beyond a private network.
+- **Browser headers:** the web and landing images send their own strict `Content-Security-Policy`
+  (`script-src 'self'` plus the sha256 of the one inline script, no inline styles, `connect-src`,
+  `form-action` and `frame-ancestors` locked down), `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
+  `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options`
+  (`deploy/docker/caddy/*.Caddyfile`), so they are there with or without the proxy (`proxy.enabled=false`).
+  The proxy sets the same non-CSP headers, also on API and MCP responses. HSTS is not set: add it where
+  TLS terminates. Anything in front that injects scripts into pages (CDN "optimisations", analytics)
+  is blocked by the CSP.
+- **No soft 404s:** a path the landing page does not have answers `404` with a small 404 page;
+  under `/app` only client-side routes fall back to `index.html`, a missing `/app/assets/*` file is a `404`.
 
 ## Troubleshooting
 

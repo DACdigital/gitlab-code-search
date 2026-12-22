@@ -99,14 +99,17 @@ Go import path: `github.com/DACdigital/gitlab-code-search`.
 
 | Path | Upstream | Notes |
 |---|---|---|
-| `/` | `landing/dist` | static |
+| `/` | `landing/dist` | static; a path that is not a file answers `404` (`404.html`), no fallback to the page |
 | `/app/api/*` | `api:8080` | **prefix not stripped**; the API serves `/app/api/...` itself, so cookies (`Path=/app`) and the OAuth redirect URI stay on one origin |
-| `/app`, `/app/*` | `web/dist` | SPA fallback to `/app/index.html` |
+| `/app`, `/app/*` | `web/dist` | SPA fallback to `/app/index.html`, except `/app/assets/*` (missing file = `404`) |
 | `/mcp` | `mcp:8082` | prefix not stripped |
 | `/hooks/gitlab` | `indexer:8081` | GitLab system hook and per-project webhook target |
 | anything else under the services | not routed | `zoekt-webserver`, indexer admin endpoints and `/healthz` stay on the internal network |
 
 Every Go service answers `GET /healthz` on its own port (internal only) for compose and Helm probes.
+Security headers and the per-app CSP come from the static images' own Caddyfiles
+(`deploy/docker/caddy/`), so they do not depend on the proxy; the proxy adds the same non-CSP headers
+([operations.md](operations.md#security-model)).
 OAuth redirect URI: `${PUBLIC_URL}/app/api/auth/callback`. Sign-in routes, cookies and `login_error` codes: [auth.md](auth.md) (GIT-11).
 
 ## ADR-5 Permission enforcement
