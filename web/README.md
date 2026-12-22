@@ -9,8 +9,12 @@ Search UI per the UX spec on GIT-7 (§ numbers below refer to it). TypeScript + 
 | `npm test` | component tests (Vitest + Testing Library, jsdom) — also `make test-web` |
 | `npm run build` | typecheck + production build — also `make build-web` |
 | `npm run dev` | dev server; proxies `/app/api` to `GCS_API_ORIGIN` (default `http://127.0.0.1:8080`, i.e. `make up`) |
-| `npm run screenshots` | after a build: headless Chromium screenshots + axe-core + "no external requests" check (needs `npx playwright install chromium` once) |
+| `npm run screenshots` | after a build: headless Chromium screenshots + axe-core + "no external requests" + no CSP violations (headers from `deploy/docker/caddy/web.Caddyfile`; also deep link, sign-in, sign-out) (needs `npx playwright install chromium` once) |
 
+- CSP (`deploy/docker/caddy/web.Caddyfile`): `script-src 'self'` plus the sha256 of the inline theme
+  script in `index.html`, no inline styles. The build fails if the built `index.html` breaks it
+  (`shared/csp.mjs`, plugin in `vite.config.ts`); after editing the inline script, put the new hash the
+  error prints into the Caddyfile.
 - Tokens and logo: `shared/tokens.css`, `shared/logo.svg` (owner GIT-7 §10). Components use only `var(--…)`.
 - Contracts: sign-in `docs/auth.md` (GIT-11), search `docs/openapi.yaml` (GIT-12). The app never builds
   GitLab URLs itself; it uses the URLs from the API.
