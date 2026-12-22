@@ -32,7 +32,7 @@ jobs:
         with:
           # = GO_IMAGE in the Makefile and deploy/docker: standard library findings must match
           # the Go version the released binaries are built with.
-          go-version-input: "1.27.4"
+          go-version-input: "1.27.5"
           check-latest: false
           output-format: sarif
           output-file: govulncheck.sarif
