@@ -29,7 +29,16 @@ type User struct {
 	Token    string
 	Admin    bool
 	Blocked  bool
+	External bool
+	// NoAdminMode: an admin whose token has no admin access (Admin Mode on, no admin_mode
+	// scope). GitLab treats them as a regular user.
+	NoAdminMode bool
+	// ReadUserOnly: a token with only the read_user scope: GET /user works, the rest is 403.
+	ReadUserOnly bool
 }
+
+// adminNow reports whether GitLab grants u administrator access with their token.
+func adminNow(u User) bool { return u.Admin && !u.NoAdminMode && !u.ReadUserOnly }
 
 // Project is a fake GitLab project with its files on the default branch.
 type Project struct {
@@ -46,17 +55,21 @@ type Project struct {
 
 // Fixture users and projects (test/fixtures/README.md). Project IDs are arbitrary but fixed.
 var (
-	Admin   = User{ID: 2, Username: "admin-user", Token: "tok-admin", Admin: true}
-	Alice   = User{ID: 3, Username: "dev-alice", Token: "tok-alice"}
-	Bob     = User{ID: 4, Username: "guest-bob", Token: "tok-bob"}
-	Carol   = User{ID: 5, Username: "outsider-carol", Token: "tok-carol"}
-	Dave    = User{ID: 6, Username: "blocked-dave", Token: "tok-dave", Blocked: true}
-	Users   = []User{Admin, Alice, Bob, Carol, Dave}
-	Gamma   = Project{ID: 11, Path: "acme/public-gamma", Visibility: "public", Marker: "MARKER_PUBLIC_GAMMA"}.full(nil)
-	Beta    = Project{ID: 12, Path: "acme/internal-beta", Visibility: "internal", Marker: "MARKER_INTERNAL_BETA"}.full(nil)
-	AlphaP  = Project{ID: 13, Path: "acme/private-alpha", Visibility: "private", Marker: "MARKER_PRIVATE_ALPHA"}.full(map[string]int{"dev-alice": Developer, "guest-bob": Guest, "blocked-dave": Developer})
-	DeltaP  = Project{ID: 14, Path: "admin-user/private-delta", Visibility: "private", Marker: "MARKER_PRIVATE_DELTA"}.full(map[string]int{"admin-user": Owner})
-	Fixture = []Project{Gamma, Beta, AlphaP, DeltaP}
+	Admin = User{ID: 2, Username: "admin-user", Token: "tok-admin", Admin: true}
+	Alice = User{ID: 3, Username: "dev-alice", Token: "tok-alice"}
+	Bob   = User{ID: 4, Username: "guest-bob", Token: "tok-bob"}
+	Carol = User{ID: 5, Username: "outsider-carol", Token: "tok-carol"}
+	Dave  = User{ID: 6, Username: "blocked-dave", Token: "tok-dave", Blocked: true}
+	// Not seeded on the live fixture GitLab (test/fixtures/README.md): fake only.
+	Erin        = User{ID: 7, Username: "external-erin", Token: "tok-erin", External: true}
+	AdminNoMode = User{ID: 8, Username: "admin-nomode", Token: "tok-admin-nomode", Admin: true, NoAdminMode: true}
+	AdminRU     = User{ID: 9, Username: "admin-readuser", Token: "tok-admin-readuser", Admin: true, ReadUserOnly: true}
+	Users       = []User{Admin, Alice, Bob, Carol, Dave, Erin, AdminNoMode, AdminRU}
+	Gamma       = Project{ID: 11, Path: "acme/public-gamma", Visibility: "public", Marker: "MARKER_PUBLIC_GAMMA"}.full(nil)
+	Beta        = Project{ID: 12, Path: "acme/internal-beta", Visibility: "internal", Marker: "MARKER_INTERNAL_BETA"}.full(map[string]int{"external-erin": Guest})
+	AlphaP      = Project{ID: 13, Path: "acme/private-alpha", Visibility: "private", Marker: "MARKER_PRIVATE_ALPHA"}.full(map[string]int{"dev-alice": Developer, "guest-bob": Guest, "blocked-dave": Developer})
+	DeltaP      = Project{ID: 14, Path: "admin-user/private-delta", Visibility: "private", Marker: "MARKER_PRIVATE_DELTA"}.full(map[string]int{"admin-user": Owner})
+	Fixture     = []Project{Gamma, Beta, AlphaP, DeltaP}
 )
 
 // full fills in the fixture defaults: repository enabled, branch master, members and files.
@@ -114,10 +127,10 @@ func level(u User, p Project) int { return p.Members[u.Username] }
 
 // visible: can the user see the project at all (GitLab's project visibility rules).
 func visible(u User, p Project) bool {
-	if p.MarkedForDeletion && !u.Admin {
+	if p.MarkedForDeletion && !adminNow(u) {
 		return false
 	}
-	return u.Admin || p.Visibility == "public" || p.Visibility == "internal" || level(u, p) > 0
+	return adminNow(u) || p.Visibility == "public" || (p.Visibility == "internal" && !u.External) || level(u, p) > 0
 }
 
 // canReadCode applies GitLab's rule: Guests on private projects get no code.
@@ -125,10 +138,10 @@ func canReadCode(u User, p Project) bool {
 	if !visible(u, p) || p.RepoAccess == "disabled" {
 		return false
 	}
-	if u.Admin {
+	if adminNow(u) {
 		return true
 	}
-	if p.Visibility == "private" || p.RepoAccess == "private" {
+	if p.Visibility == "private" || p.RepoAccess == "private" || (p.Visibility == "internal" && u.External) {
 		return level(u, p) >= Reporter
 	}
 	return true
@@ -145,10 +158,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4")
+	if u.ReadUserOnly && p != "/user" {
+		http.Error(w, `{"error":"insufficient_scope"}`, http.StatusForbidden)
+		return
+	}
 	switch {
 	case p == "/user":
 		s.Calls.Add(1)
-		writeJSON(w, map[string]any{"id": u.ID, "username": u.Username, "is_admin": u.Admin, "state": "active"})
+		writeJSON(w, map[string]any{"id": u.ID, "username": u.Username, "is_admin": u.Admin, "external": u.External, "state": "active"})
+	case p == "/application/statistics":
+		if !adminNow(u) {
+			http.Error(w, `{"message":"403 Forbidden"}`, http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"projects": strconv.Itoa(len(s.Projects))})
 	case p == "/projects":
 		s.listProjects(w, r, u)
 	case strings.HasPrefix(p, "/projects/"):

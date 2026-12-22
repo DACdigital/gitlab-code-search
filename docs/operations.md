@@ -134,8 +134,10 @@ when needed, because large generated files bloat the index.
 - **GitLab decides who reads what.** The index has no ACLs. On every search the api and mcp ask
   GitLab, with **the user's own token**, which projects the user may read: Reporter or higher on the
   project or its group, plus public and internal projects whose repository is enabled for everyone.
-  Admins see all indexed projects. A Guest on a private project, an external user on an internal
-  project, a blocked user and a revoked token get nothing. Full rules: ADR-5 in
+  Admins see all indexed projects, but only with a token GitLab accepts as an admin's (`read_api`
+  and, with Admin Mode on, admin mode); otherwise they are treated like any other user. A Guest on
+  a private project, an external user on an internal project they are not at least Reporter of, a
+  blocked user and a revoked token get nothing. Full rules: ADR-5 in
   [architecture.md](architecture.md#adr-5-permission-enforcement).
 - **Filtering happens inside the query.** Zoekt gets the allow-list of project IDs, so result counts
   and ranking never leak other repositories, and each result is checked again before it leaves the

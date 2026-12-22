@@ -30,6 +30,11 @@ Test-user passwords and PATs (`read_api`, `read_repository`, 6 days) are written
   - `blocked-dave`: blocked. Their PAT was minted before the block, and they keep a Developer membership.
 - **`factory/gitlab-code-search`:** reused if it already exists (GIT-22 created it). The seed ensures `master` and `develop` exist, and that `master` is protected: push no one, merge Maintainer, no force push.
 
+The in-memory fake (`internal/gitlab/gitlabtest`) has three more users that are not seeded here:
+`external-erin` (external, Guest on `acme/internal-beta`: no code there), `admin-nomode` (admin
+whose token has no admin access: a regular user) and `admin-readuser` (admin with a `read_user`-only
+token: rejected).
+
 ## Access matrix: can this user read code? (verified with `verify_matrix.py`)
 | user | acme/public-gamma | acme/internal-beta | acme/private-alpha | admin-user/private-delta |
 |---|---|---|---|---|
