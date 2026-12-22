@@ -35,9 +35,9 @@ Design decisions:
   index (costs one full resync) or the sessions (signs everybody out).
 - **Hardening as in compose:** uid/gid 10001, `runAsNonRoot`, read-only root filesystem, all
   capabilities dropped, no privilege escalation, seccomp `RuntimeDefault`, in-memory `/tmp`, and no
-  service-account token mounted. Optional NetworkPolicies (`networkPolicy.enabled`) let only the
-  proxy, or the ingress controller when there is no proxy, reach the routed ports, and only api and
-  mcp reach zoekt-webserver.
+  service-account token mounted. NetworkPolicies (`networkPolicy.enabled`, on by default) let only
+  the proxy, or the ingress controller when there is no proxy, reach the routed ports, and only api
+  and mcp reach zoekt-webserver, which has no authentication of its own.
 - **Probes:** every Go service `GET /healthz` on its port, landing `GET /`, web `GET /app/`.
   The proxy is ready when `/` answers and alive when it accepts TCP, so an upstream outage does not
   restart it. Each probe has startup, readiness and liveness timings from `probes.*`.
