@@ -112,6 +112,18 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
               example: {error: 'invalid regex in q: missing closing ): `a(`'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
+        '429':
+          description: This token already runs 4 searches; retry after the `Retry-After` seconds.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '502':
+          description: The search backend's reply was too large (over 32 MiB); narrow the query with `repo`, `path` or `lang`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /app/api/file:
     get:

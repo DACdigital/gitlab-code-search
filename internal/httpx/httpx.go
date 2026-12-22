@@ -51,12 +51,25 @@ func Health(mux *http.ServeMux, service string) {
 	})
 }
 
+// Server timeouts. ReadTimeout covers headers and body: the largest accepted bodies (hooks,
+// 5 MiB; MCP, 1 MiB) come from GitLab or API clients on a fast network. There is no server-wide
+// WriteTimeout, because the indexer's POST /admin/resync?wait=true answers only when a resync
+// (minutes to hours) ends; services whose responses are bounded wrap their handler in
+// WriteDeadline instead.
+const (
+	ReadHeaderTimeout = 10 * time.Second
+	ReadTimeout       = 30 * time.Second
+	IdleTimeout       = 120 * time.Second
+)
+
 // Serve runs h on addr until SIGINT/SIGTERM, then shuts down gracefully.
 func Serve(log *slog.Logger, addr string, h http.Handler) error {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		ReadTimeout:       ReadTimeout,
+		IdleTimeout:       IdleTimeout,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -80,4 +93,16 @@ func Serve(log *slog.Logger, addr string, h http.Handler) error {
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// WriteDeadline gives every response of h at most d to be written, counted from the start of the
+// request (http.ResponseController.SetWriteDeadline, the per-handler form of
+// http.Server.WriteTimeout). A client that stops reading is then dropped instead of holding a
+// connection and a goroutine. Use it only for handlers that do not stream: d must cover the
+// slowest complete answer.
+func WriteDeadline(d time.Duration, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
+		h.ServeHTTP(w, r)
+	})
 }
