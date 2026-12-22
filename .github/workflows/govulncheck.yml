@@ -1,0 +1,42 @@
+# govulncheck: known vulnerabilities (Go vulnerability database) in the Go module and the standard
+# library that the code actually reaches, so unused vulnerable functions do not raise alerts.
+# Runs on every pull request, on push to main and weekly (new advisories for unchanged code).
+# Findings go to Security -> Code scanning (SARIF) instead of failing the job: an advisory published
+# for a dependency should not break unrelated pull requests, and code scanning tracks each finding
+# until it is fixed and annotates the pull request that introduces a new one.
+name: govulncheck
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 4 * * 1"   # Mondays 04:37 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: golang/govulncheck-action@v1
+        with:
+          # = GO_IMAGE in the Makefile and deploy/docker: standard library findings must match
+          # the Go version the released binaries are built with.
+          go-version-input: "1.27.4"
+          check-latest: false
+          output-format: sarif
+          output-file: govulncheck.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: govulncheck.sarif
+          category: govulncheck
