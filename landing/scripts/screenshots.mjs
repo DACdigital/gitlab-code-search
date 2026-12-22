@@ -1,12 +1,18 @@
 // Browser checks and screenshots of the landing page (GIT-15). Usage, from the repo root:
 //   (cd web && npm ci && npx playwright install chromium)   # once; reuses the web app's Playwright + axe-core
 //   node landing/scripts/screenshots.mjs [--skip-s3]
+//   LANDING_URL=http://host:port node landing/scripts/screenshots.mjs --skip-s3   # against a running
+//     landing image instead of landing/dist (its own Caddy config, headers and 404 handling)
 //
 // 1. Captures screenshot S3 (GIT-8 §3.3) from landing/scripts/s3-mcp.html, light + dark,
 //    1440x900 @2x, PNG + WebP -> landing/screenshots/ (committed; skip with --skip-s3).
-// 2. Runs landing/build.mjs and loads landing/dist in headless Chromium under a fake origin.
+// 2. Runs landing/build.mjs and loads landing/dist in headless Chromium under a fake origin, with the
+//    response headers of the landing image (deploy/docker/caddy/landing.Caddyfile, shared/csp.mjs)
+//    and its 404 behaviour (404.html, status 404, for any path that is not a file).
 // 3. Checks (exit 1 on failure):
 //    - no request to any other origin (spec §0)
+//    - no Content-Security-Policy violation (securitypolicyviolation events, console) on any page
+//    - an unknown path answers 404 with the branded 404 page, which links to / and loads its assets
 //    - axe-core: 0 violations of any impact at 390 / 768 / 1440 px
 //    - no horizontal page scroll at 320, 360, 390, 768, 1024, 1280, 1440 px (spec §5)
 //    - exactly one diagram variant visible; the three WebP screenshots are downloaded
@@ -30,7 +36,10 @@ const outPage = join(outShots, "out");
 const webRequire = createRequire(join(repo, "web", "package.json"));
 const { chromium } = webRequire("playwright");
 const axeSource = readFileSync(webRequire.resolve("axe-core/axe.min.js"), "utf8");
-const ORIGIN = "http://gcs.test";
+const LIVE = process.env.LANDING_URL ? new URL(process.env.LANDING_URL) : null;
+const ORIGIN = LIVE ? LIVE.origin : "http://gcs.test";
+const { siteHeaders } = await import(pathToFileURL(join(repo, "shared", "csp.mjs")).href);
+const HEADERS = siteHeaders("landing");
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.error(`FAIL ${msg}`); };
 
@@ -76,9 +85,21 @@ execFileSync(process.execPath, [join(landing, "build.mjs")], { stdio: "inherit",
 // ---------- 3. checks ----------
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2" };
 
-async function open({ width = 1440, height = 900, js = true, scale = 1 } = {}) {
+// What the landing image answers (deploy/docker/caddy/landing.Caddyfile): the file with its headers,
+// or 404.html with status 404 when the path is not a file.
+function serve(pathname) {
+  const p = pathname === "/" ? "index.html" : pathname.slice(1);
+  const file = join(dist, p);
+  if (p === "404.html" || p.endsWith("/") || !existsSync(file)) {
+    return { status: 404, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" }, body: readFileSync(join(dist, "404.html")) };
+  }
+  return { status: 200, headers: { ...HEADERS, "Content-Type": types[extname(p)] ?? "application/octet-stream" }, body: readFileSync(file) };
+}
+
+async function open({ width = 1440, height = 900, js = true, scale = 1, path = "/", status = 200 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: "reduce", javaScriptEnabled: js });
   const requests = [];
+  const label = `${path} at ${width}px${js ? "" : " without JS"}`;
   await ctx.route("**/*", async (route) => {
     const u = new URL(route.request().url());
     if (u.origin !== ORIGIN) {
@@ -86,18 +107,34 @@ async function open({ width = 1440, height = 900, js = true, scale = 1 } = {}) {
       return route.abort();
     }
     requests.push(u.pathname);
-    let p = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
-    if (!existsSync(join(dist, p))) return route.fulfill({ status: 404, body: "not found" });
-    return route.fulfill({ status: 200, contentType: types[extname(p)] ?? "application/octet-stream", body: readFileSync(join(dist, p)) });
+    if (LIVE) return route.continue();
+    return route.fulfill(serve(u.pathname));
+  });
+  // CSP violations: the DOM event (reported to Node through a binding, which the CSP does not
+  // affect) and Chromium's console message, so nothing blocked goes unnoticed.
+  await ctx.exposeBinding("__cspViolation", (_, v) => fail(`CSP violation on ${label}: ${v}`));
+  await ctx.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) => {
+      window.__cspViolation(`${e.effectiveDirective} blocked ${e.blockedURI || "inline"} (${e.sourceFile || ""}:${e.lineNumber})`);
+    });
   });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => fail(`page error: ${e.message}`));
-  await page.goto(ORIGIN + "/", { waitUntil: "load" });
+  page.on("console", (m) => { if (/Content.Security.Policy/i.test(m.text())) fail(`CSP console message on ${label}: ${m.text()}`); });
+  page.on("response", (r) => {
+    if (r.request().isNavigationRequest()) return;
+    if (r.status() >= 400) fail(`${label}: ${r.url()} answered ${r.status()}`);
+  });
+  const res = await page.goto(ORIGIN + path, { waitUntil: "load" });
+  if (res.status() !== status) fail(`${label}: status ${res.status()} (want ${status})`);
+  const csp = res.headers()["content-security-policy"];
+  if (csp !== HEADERS["Content-Security-Policy"]) fail(`${label}: Content-Security-Policy is ${csp === undefined ? "missing" : `"${csp}"`}, want the one in landing.Caddyfile`);
   return { ctx, page, requests };
 }
 
 async function axe(page, label) {
-  await page.addScriptTag({ content: axeSource });
+  // Injected through DevTools (page.evaluate), not a <script> tag, so the page's CSP stays in force.
+  await page.evaluate(axeSource);
   const res = await page.evaluate(async () => {
     // eslint-disable-next-line no-undef
     const r = await axe.run(document, { resultTypes: ["violations"] });
@@ -197,6 +234,20 @@ for (const width of [1024, 390]) {
   if (issues.min13 < 10) fail(`diagram at ${width}px: smallest text ${issues.min13.toFixed(1)}px < 10px`);
   await ctx.close();
 }
+
+// 404: unknown paths (also ones that look like files or app endpoints) answer the branded 404 page.
+for (const path of ["/status", "/admin/resync", "/nonexistent.css", "/deep/link/page", "/assets/"]) {
+  const { ctx, page } = await open({ width: 390, path, status: 404 });
+  if (path === "/status") {
+    await axe(page, "404 page 390px");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (over > 0) fail(`404 page: horizontal scroll of ${over}px at 390px`);
+  }
+  if ((await page.locator("h1").textContent()) !== "This page does not exist.") fail(`${path}: not the 404 page`);
+  if ((await page.getByRole("link", { name: "Back to the home page" }).getAttribute("href")) !== "/") fail(`${path}: 404 page does not link to /`);
+  await ctx.close();
+}
+console.log("404: unknown paths answer the branded 404 page with status 404");
 
 // No JS
 {

@@ -11,6 +11,9 @@
 // Checks (exit 1 on failure):
 //   - axe-core: 0 serious/critical violations, light and dark, on the states in GIT-7 §13
 //   - no request to any origin other than the app
+//   - no Content-Security-Policy violation: every response carries the headers of the web image
+//     (deploy/docker/caddy/web.Caddyfile, read by shared/csp.mjs), and every state above plus a deep
+//     link, the sign-in navigation and sign-out run under that policy
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
@@ -23,6 +26,9 @@ const outLanding = join(here, "..", "screenshots", "landing");
 const outStates = join(here, "..", "screenshots", "out");
 const ORIGIN = "http://gcs.test";
 const GITLAB = "http://gitlab.test";
+const { siteHeaders } = await import(new URL("../../shared/csp.mjs", import.meta.url).href);
+const HEADERS = siteHeaders("web");
+const cspFailures = [];
 const axeSource = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
 if (!existsSync(join(dist, "index.html"))) {
@@ -94,6 +100,15 @@ const browser = await chromium.launch();
 async function open({ user = users.alice, theme = "light", width = 1440, height = 900, scale = 2, url = "/app/", hang = false, me401 = false, search401 = false }) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: theme, reducedMotion: "reduce" });
   await ctx.addInitScript((t) => localStorage.setItem("gcs-theme", t), theme);
+  // CSP violations: the DOM event (reported through a binding, which the CSP does not affect) and
+  // Chromium's console message.
+  const label = `${url} ${theme} ${width}px`;
+  await ctx.exposeBinding("__cspViolation", (_, v) => cspFailures.push(`${label}: ${v}`));
+  await ctx.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) => {
+      window.__cspViolation(`${e.effectiveDirective} blocked ${e.blockedURI || "inline"} (${e.sourceFile || ""}:${e.lineNumber})`);
+    });
+  });
   await ctx.route("**/*", async (route) => {
     const u = new URL(route.request().url());
     if (u.origin !== ORIGIN) {
@@ -101,6 +116,14 @@ async function open({ user = users.alice, theme = "light", width = 1440, height 
       return route.abort();
     }
     const json = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (u.pathname === "/app/api/auth/login") {
+      // The API redirects to GitLab (Playwright cannot fulfil a redirect of a navigation): a stand-in page.
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>GitLab</title><h1>GitLab sign-in</h1>" });
+    }
+    if (u.pathname === "/app/api/auth/logout") {
+      if (route.request().method() !== "POST") return json(405, { error: "method not allowed" });
+      return route.fulfill({ status: 204 });
+    }
     if (u.pathname === "/app/api/me") return me401 ? json(401, { error: "unauthenticated" }) : json(200, user);
     if (u.pathname === "/app/api/search") {
       if (search401) return json(401, { error: "unauthenticated" });
@@ -111,19 +134,21 @@ async function open({ user = users.alice, theme = "light", width = 1440, height 
     if (u.pathname.startsWith("/app/api/")) return json(404, { error: "not found" });
     let p = u.pathname.replace(/^\/app\/?/, "");
     if (!p || !existsSync(join(dist, p))) p = "index.html";
-    return route.fulfill({ status: 200, contentType: types[extname(p)] ?? "application/octet-stream", body: readFileSync(join(dist, p)) });
+    return route.fulfill({ status: 200, headers: { ...HEADERS, "Content-Type": types[extname(p)] ?? "application/octet-stream" }, body: readFileSync(join(dist, p)) });
   });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => {
     console.error("page error:", e.message);
     process.exitCode = 1;
   });
+  page.on("console", (m) => { if (/Content.Security.Policy/i.test(m.text())) cspFailures.push(`${label}: ${m.text()}`); });
   await page.goto(ORIGIN + url);
   return { ctx, page };
 }
 
 async function axe(page, label) {
-  await page.addScriptTag({ content: axeSource });
+  // Injected through DevTools (page.evaluate), not a <script> tag, so the page's CSP stays in force.
+  await page.evaluate(axeSource);
   const res = await page.evaluate(async () => {
     // eslint-disable-next-line no-undef
     const r = await axe.run(document, { resultTypes: ["violations"] });
@@ -269,7 +294,37 @@ for (const theme of ["light", "dark"]) {
   }
 }
 
+// Flows under the CSP: deep link, sign-in (navigation through the API) and sign-out (POST fetch).
+{
+  const { ctx, page } = await open({ url: "/app/some/deep/link?q=fooHandler" });
+  await page.getByRole("heading", { level: 2 }).first().waitFor();
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open({ url: "/app/", me401: true });
+  await page.getByRole("button", { name: "Sign in with GitLab" }).click();
+  await page.waitForURL(/\/app\/api\/auth\/login\?return_to=/);
+  await page.getByText("GitLab sign-in").waitFor();
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open({ url: S1_URL });
+  await ready(page);
+  const logout = page.waitForRequest((r) => r.url().endsWith("/app/api/auth/logout") && r.method() === "POST");
+  await page.locator(".user-menu__button").click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await logout;
+  await page.getByRole("button", { name: "Sign in with GitLab" }).waitFor();
+  await ctx.close();
+}
+console.log("flows: deep link, sign-in navigation, sign-out");
+
 await browser.close();
+console.log(`CSP violations: ${cspFailures.length}`);
+if (cspFailures.length) {
+  console.error("FAIL Content-Security-Policy:\n" + cspFailures.join("\n"));
+  process.exitCode = 1;
+}
 console.log(`external requests: ${external.length}`);
 if (external.length) {
   console.error("FAIL requests to other origins:\n" + external.join("\n"));
