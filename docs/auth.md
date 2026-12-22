@@ -61,7 +61,7 @@ instead of the cookie; see `docs/openapi.yaml`. A token GitLab rejects there end
 ## Sessions
 
 - **Cookie:** `gcs_session`. It is httpOnly, `SameSite=Lax`, `Path=/app`, has
-  `Max-Age=SESSION_TTL`, and is `Secure` when `COOKIE_SECURE=true`. Its value is a random
+  `Max-Age=SESSION_TTL`, and is `Secure` when `PUBLIC_URL` is `https://` or `COOKIE_SECURE=true`. Its value is a random
   32-byte ID.
 - **Store:** a bbolt file at `SESSION_STORE_PATH`.
   - Records are keyed by `sha256(ID)`.

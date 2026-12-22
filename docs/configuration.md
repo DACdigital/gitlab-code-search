@@ -40,7 +40,7 @@ Legend: **R** required, **S** secret (keep it out of git; Helm reads it from a S
 | `OAUTH_SCOPES` | `api.oauthScopes` | `openid profile read_api` | | api | Space-separated scopes requested at sign-in. Each must be enabled on the OAuth application. `read_api` is the minimum: permission checks and file reads use the user's token. |
 | `SESSION_SECRET` | `secrets.sessionSecret` | — | R S | api | 32+ random bytes, base64 (`openssl rand -base64 32`). Encrypts the session store (users' GitLab tokens). Changing it signs everybody out. |
 | `SESSION_TTL` | `api.sessionTtl` | `8h` | | api | Absolute session lifetime; users sign in again after it. |
-| `COOKIE_SECURE` | `api.cookieSecure` | `false` | | api | `true` when `PUBLIC_URL` is `https://` (adds `Secure` to the session cookie). |
+| `COOKIE_SECURE` | `api.cookieSecure` | `false` | | api | Adds `Secure` to the session cookie. Implied when `PUBLIC_URL` is `https://`; set `true` only for another TLS setup. |
 | `PERMISSION_CACHE_TTL` | `search.permissionCacheTtl` | `60s` | | api, mcp | How long a user's readable-project set is cached. Upper bound for how long a revoked membership can still return results. |
 | `SEARCH_TIMEOUT` | `search.timeout` | `10s` | | api, mcp | Zoekt query timeout. |
 | `SEARCH_MAX_MATCHES` | `search.maxMatches` | `500` | | api, mcp | Maximum matches per query; also caps paging (`page × limit`). |

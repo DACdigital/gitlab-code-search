@@ -148,7 +148,7 @@ when needed, because large generated files bloat the index.
 - **Credentials:** the indexer's admin token reaches only the indexer container. Users' GitLab
   tokens live server-side in the session store, encrypted with AES-256-GCM (`SESSION_SECRET`); the
   browser holds only a random session ID in an httpOnly, `SameSite=Lax` cookie (`Secure` with
-  `COOKIE_SECURE=true`). Sign-out revokes the GitLab token. Sign-in is OAuth 2 with PKCE and `state`.
+  an https `PUBLIC_URL` or `COOKIE_SECURE=true`). Sign-out revokes the GitLab token. Sign-in is OAuth 2 with PKCE and `state`.
 - **MCP** takes a GitLab token per request (`Authorization: Bearer`, `read_api` is enough) and uses
   the same permission code as the API ([mcp.md](mcp.md)).
 - **Hooks** are authenticated by `GITLAB_HOOK_SECRET` (constant-time compare). The hook payload is

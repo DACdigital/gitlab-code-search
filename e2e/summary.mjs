@@ -22,4 +22,6 @@ console.log(`## E2E report\n`);
 console.log(`- Route smoke test: ${smoke === "0" ? "ok" : "FAIL"}`);
 console.log(`- Playwright: ${passed}/${rows.length} passed in ${(report.stats.duration / 1000).toFixed(0)} s (started ${report.stats.startTime})\n`);
 console.log("| Result | Test | Time | Notes |\n|---|---|---|---|");
-for (const r of rows) console.log(`| ${icon(r.status)} | ${r.name.replace(/\|/g, "\\|")} | ${(r.ms / 1000).toFixed(1)} s | ${r.notes.replace(/\|/g, "\\|")} |`);
+// Markdown table cell: escape backslashes first, then pipes.
+const cell = (s) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+for (const r of rows) console.log(`| ${icon(r.status)} | ${cell(r.name)} | ${(r.ms / 1000).toFixed(1)} s | ${cell(r.notes)} |`);
