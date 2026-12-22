@@ -3,7 +3,7 @@
 # pinned Docker images, so `make build test lint` works with only Docker + Node installed.
 .PHONY: check check-ci check-fast test-checks hooks build build-go build-web images image-sizes helm-check test test-web lint fmt up down logs ps e2e e2e-stable clean
 
-GO_IMAGE    := golang:1.27.4-alpine3.24
+GO_IMAGE    := golang:1.27.5-alpine3.24
 NODE_IMAGE  := node:24.23.0-alpine3.25
 CADDY_IMAGE := caddy:2.11.9-alpine
 SERVICES    := indexer api mcp
