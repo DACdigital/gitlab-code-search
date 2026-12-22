@@ -1,0 +1,40 @@
+# Dependabot version updates, weekly. Minor and patch updates of each ecosystem arrive as one
+# grouped pull request; major updates get their own. Security updates for vulnerable dependencies
+# (Dependabot alerts) are separate and are opened as soon as an advisory appears.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Pinned together with ZOEKT_VERSION in deploy/docker/zoekt.Dockerfile (ADR-1,
+      # scripts/checks/zoekt_version.py): bump both by hand.
+      - dependency-name: github.com/sourcegraph/zoekt
+    groups:
+      gomod-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
