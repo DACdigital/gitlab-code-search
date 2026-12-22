@@ -1,0 +1,37 @@
+# OpenSSF Scorecard: checks the repository's supply-chain practices (branch protection, pinned
+# dependencies, token permissions, dangerous workflow patterns, ...). Runs weekly and on push to
+# main; results go to Security -> Code scanning and to the public Scorecard API
+# (https://scorecard.dev/viewer/?uri=github.com/DACdigital/gitlab-code-search).
+# Scorecard only runs on the default branch, and with publish_results the workflow may contain
+# nothing but these steps and no top-level env or defaults.
+name: Scorecard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 5 * * 1"   # Mondays 05:37 UTC
+  branch_protection_rule:
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write   # upload the SARIF to code scanning
+      id-token: write          # publish the results to the Scorecard API
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@v2.6.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: scorecard.sarif
+          category: scorecard
