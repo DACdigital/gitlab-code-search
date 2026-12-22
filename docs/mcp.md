@@ -24,7 +24,9 @@ no permission logic of its own.
 
 Both tools are read-only (`readOnlyHint: true`). They return text content for the model plus
 `structuredContent` with an output schema. Errors are tool results with `isError: true` and a
-message.
+message. One token may run at most 4 `search_code` calls at a time (more: `too many concurrent
+searches`); a reply too large to read (over 32 MiB) asks to narrow the query. Request bodies are
+limited to 1 MiB (`413`).
 
 ### `search_code`
 

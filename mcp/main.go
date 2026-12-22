@@ -82,11 +82,17 @@ func main() {
 		return
 	}
 
-	if err := httpx.Serve(log, addr, newMux(t)); err != nil {
+	// The MCP handler is stateless with JSON responses: GET (the SSE stream) answers 405 and
+	// every POST gets one bounded JSON answer, so a write deadline cannot cut a stream.
+	if err := httpx.Serve(log, addr, httpx.WriteDeadline(writeDeadline, newMux(t))); err != nil {
 		log.Error("serve", "err", err)
 		os.Exit(1)
 	}
 }
+
+// writeDeadline bounds the time to answer one request (httpx.WriteDeadline): permission lookup
+// (at most 60 s) plus SEARCH_TIMEOUT or a file read (30 s).
+const writeDeadline = 2 * time.Minute
 
 // newTools wires the permission resolver, Zoekt and GitLab file access exactly like the API
 // (api/main.go newSearchAPI).
@@ -110,7 +116,8 @@ func newTools(log *slog.Logger, gitlabURL, gitlabInternal string, cacheTTL time.
 			GitLabURL:         gitlabURL,
 			HTTPClient:        &http.Client{Timeout: 30 * time.Second},
 		},
-		log: log,
+		limit: search.NewLimiter(search.MaxConcurrentPerToken),
+		log:   log,
 	}, nil
 }
 

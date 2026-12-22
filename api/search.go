@@ -19,6 +19,7 @@ type searchAPI struct {
 	authz  *authz.Resolver
 	search *search.Service
 	files  *search.Files
+	limit  *search.Limiter // concurrent searches per token
 }
 
 func (s *searchAPI) routes(mux *http.ServeMux) {
@@ -89,6 +90,12 @@ func (s *searchAPI) handleSearch(w http.ResponseWriter, r *http.Request, c *call
 		s.fail(w, err)
 		return
 	}
+	release, ok := s.limit.Acquire(c.token)
+	if !ok {
+		s.fail(w, search.ErrBusy)
+		return
+	}
+	defer release()
 	res, err := s.search.Search(r.Context(), c.access, req)
 	if err != nil {
 		s.fail(w, err)
@@ -121,6 +128,12 @@ func (s *searchAPI) fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), search.ErrInvalid.Error()+": "))
 	case errors.Is(err, search.ErrNotFound):
 		httpx.Error(w, http.StatusNotFound, "not found")
+	case errors.Is(err, search.ErrBusy):
+		w.Header().Set("Retry-After", "1")
+		httpx.Error(w, http.StatusTooManyRequests, search.ErrBusy.Error())
+	case errors.Is(err, search.ErrTooLarge):
+		s.auth.log.Warn("search: reply too large", "err", err)
+		httpx.Error(w, http.StatusBadGateway, search.ErrTooLarge.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		s.auth.log.Warn("search: timeout", "err", err)
 		httpx.Error(w, http.StatusGatewayTimeout, "search timed out")

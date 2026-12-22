@@ -390,3 +390,50 @@ func TestStdio(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchConcurrencyLimit: search_code of a token already running MaxConcurrentPerToken
+// searches is a tool error; other users and get_file are not affected.
+func TestSearchConcurrencyLimit(t *testing.T) {
+	h := newHarness(t)
+	alice := h.session(gt.Alice.Token)
+	var releases []func()
+	for range search.MaxConcurrentPerToken {
+		r, ok := h.tools.limit.Acquire(gt.Alice.Token)
+		if !ok {
+			t.Fatal("acquire")
+		}
+		releases = append(releases, r)
+	}
+	res := call(t, alice, "search_code", map[string]any{"query": "MARKER_"})
+	if !res.IsError || !strings.Contains(body(t, res), "too many concurrent searches") {
+		t.Fatalf("over the limit: %s", body(t, res))
+	}
+	if res := call(t, h.session(gt.Bob.Token), "search_code", map[string]any{"query": "MARKER_"}); res.IsError {
+		t.Fatalf("other user: %s", body(t, res))
+	}
+	for _, r := range releases {
+		r()
+	}
+	if res := call(t, alice, "search_code", map[string]any{"query": "MARKER_"}); res.IsError {
+		t.Fatalf("after release: %s", body(t, res))
+	}
+}
+
+// TestRequestBodyCapped: POST /mcp bodies over 1 MiB are refused with 413 before reaching a tool.
+func TestRequestBodyCapped(t *testing.T) {
+	h := newHarness(t)
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_code","arguments":{"query":"` +
+		strings.Repeat("a", maxRequestBody) + `"}}}`
+	req, _ := http.NewRequest("POST", h.srv.URL+"/mcp", strings.NewReader(big))
+	req.Header.Set("Authorization", "Bearer "+gt.Alice.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d, want 413", resp.StatusCode)
+	}
+}

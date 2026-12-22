@@ -51,6 +51,13 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
 
+// ErrTooLarge: the search backend's reply exceeded MaxResponseBytes. Callers answer 502 and
+// ask the user to narrow the query.
+var ErrTooLarge = errors.New("search results too large; narrow the query (repo, path or language filter)")
+
+// ErrBusy: the caller already runs MaxConcurrentPerToken searches. Callers answer 429.
+var ErrBusy = errors.New("too many concurrent searches for this token; wait for one to finish")
+
 // Request is one search. Build it with ParseQuery (HTTP) or directly (MCP), then Validate.
 type Request struct {
 	Query         string   // literal text, or an RE2 regex when Regex is set

@@ -27,6 +27,7 @@ type searchHarness struct {
 	zk    *searchtest.Server
 	store *session.Store
 	mux   *http.ServeMux
+	sa    *searchAPI
 }
 
 func newSearchHarness(t *testing.T) *searchHarness {
@@ -51,7 +52,7 @@ func newSearchHarness(t *testing.T) *searchHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &searchHarness{t: t, gl: gl, zk: zk, store: store, mux: newMux(a, sa)}
+	return &searchHarness{t: t, gl: gl, zk: zk, store: store, mux: newMux(a, sa), sa: sa}
 }
 
 // sessionFor stores a signed-in session for u, as the OAuth callback would.
@@ -271,5 +272,61 @@ func TestSignOutDropsPermissionCache(t *testing.T) {
 	h.get("/app/api/search?q=a", nil, gt.Alice.Token)
 	if n := h.gl.Calls.Load(); n != 2 {
 		t.Fatalf("after sign-out: %d calls, want 2", n)
+	}
+}
+
+// TestSearchConcurrencyLimit: a token already running MaxConcurrentPerToken searches gets 429
+// with Retry-After; other users are not affected, and a finished search frees its slot.
+func TestSearchConcurrencyLimit(t *testing.T) {
+	h := newSearchHarness(t)
+	var releases []func()
+	for range search.MaxConcurrentPerToken {
+		r, ok := h.sa.limit.Acquire(gt.Alice.Token)
+		if !ok {
+			t.Fatal("acquire")
+		}
+		releases = append(releases, r)
+	}
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"bearer":  h.get("/app/api/search?q=MARKER_", nil, gt.Alice.Token),
+		"session": h.get("/app/api/search?q=MARKER_", h.sessionFor(gt.Alice), ""),
+	} {
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), "too many concurrent searches") {
+			t.Fatalf("%s: %d %v %s", name, rec.Code, rec.Header(), rec.Body)
+		}
+	}
+	if rec := h.get("/app/api/search?q=MARKER_", nil, gt.Bob.Token); rec.Code != http.StatusOK {
+		t.Fatalf("other user: %d", rec.Code)
+	}
+	releases[0]()
+	if rec := h.get("/app/api/search?q=MARKER_", nil, gt.Alice.Token); rec.Code != http.StatusOK {
+		t.Fatalf("after release: %d %s", rec.Code, rec.Body)
+	}
+	if rec := h.get("/app/api/search?q=MARKER_", nil, gt.Alice.Token); rec.Code != http.StatusOK {
+		t.Fatal("finished search did not free its slot")
+	}
+	for _, r := range releases[1:] {
+		r()
+	}
+}
+
+// TestSearchReplyTooLarge: a Zoekt reply over search.MaxResponseBytes is a clean 502 with a hint,
+// not an out-of-memory kill.
+func TestSearchReplyTooLarge(t *testing.T) {
+	h := newSearchHarness(t)
+	chunk := strings.Repeat("QUFB", 16<<10)
+	zk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"Result":{"Files":[{"LineMatches":[{"Line":"`)
+		for r.Context().Err() == nil {
+			if _, err := io.WriteString(w, chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer zk.Close()
+	h.sa.search.Backend = &search.HTTPBackend{URL: zk.URL}
+	rec := h.get("/app/api/search?q=MARKER_", nil, gt.Alice.Token)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "narrow the query") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

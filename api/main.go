@@ -66,11 +66,16 @@ func main() {
 		os.Exit(1)
 	}
 	go sweep(log, store)
-	if err := httpx.Serve(log, addr, newMux(a, sa)); err != nil {
+	// Bounded answers only (no streaming): sign-in redirects, search (SEARCH_TIMEOUT plus the
+	// permission lookup, at most 60 s) and file reads (30 s GitLab timeout).
+	if err := httpx.Serve(log, addr, httpx.WriteDeadline(writeDeadline, newMux(a, sa))); err != nil {
 		log.Error("serve", "err", err)
 		os.Exit(1)
 	}
 }
+
+// writeDeadline bounds the time to answer one request (httpx.WriteDeadline).
+const writeDeadline = 2 * time.Minute
 
 // newSearchAPI wires the permission resolver, Zoekt and GitLab file access (GIT-12).
 func newSearchAPI(a *auth, gitlabInternal string, cacheTTL time.Duration, zoektURL string, timeout time.Duration, maxMatches int) (*searchAPI, error) {
@@ -94,6 +99,7 @@ func newSearchAPI(a *auth, gitlabInternal string, cacheTTL time.Duration, zoektU
 			GitLabURL:         a.cfg.GitLabURL,
 			HTTPClient:        &http.Client{Timeout: 30 * time.Second},
 		},
+		limit: search.NewLimiter(search.MaxConcurrentPerToken),
 	}, nil
 }
 

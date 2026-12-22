@@ -25,6 +25,8 @@ const (
 	serverName    = "gitlab-code-search"
 	serverVersion = "0.1.0"
 	tokenKey      = "gitlab_token" // auth.TokenInfo.Extra key of the caller's GitLab token
+	// maxRequestBody caps POST /mcp bodies (the SDK default is 4 MiB).
+	maxRequestBody = 1 << 20
 )
 
 // tools holds what both tools need. One instance serves every user: the user is identified
@@ -33,6 +35,7 @@ type tools struct {
 	authz  *authz.Resolver
 	search *search.Service
 	files  *search.Files
+	limit  *search.Limiter // concurrent search_code calls per token
 	log    *slog.Logger
 	// stdioToken is GITLAB_TOKEN in stdio mode; always empty in HTTP mode.
 	stdioToken string
@@ -92,10 +95,15 @@ func (t *tools) searchCode(ctx context.Context, req *mcp.CallToolRequest, in sea
 	if in.Limit < 0 {
 		return nil, nil, fmt.Errorf("invalid request: limit must be between 1 and %d", search.MaxPerPage)
 	}
-	_, acc, err := t.caller(ctx, req)
+	token, acc, err := t.caller(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
+	release, ok := t.limit.Acquire(token)
+	if !ok {
+		return nil, nil, t.toolError(search.ErrBusy)
+	}
+	defer release()
 	sr := search.Request{
 		Query:         in.Query,
 		Regex:         in.Regex,
@@ -158,6 +166,11 @@ func (t *tools) toolError(err error) error {
 		return err // "invalid request: ..."
 	case errors.Is(err, search.ErrNotFound):
 		return errors.New("not found: the project, ref or file does not exist, or you may not read it")
+	case errors.Is(err, search.ErrBusy):
+		return search.ErrBusy
+	case errors.Is(err, search.ErrTooLarge):
+		t.log.Warn("search: reply too large", "err", err)
+		return search.ErrTooLarge
 	case errors.Is(err, context.DeadlineExceeded):
 		t.log.Warn("search: timeout", "err", err)
 		return errors.New("search timed out; narrow the query")
@@ -239,6 +252,9 @@ func (t *tools) httpHandler() http.Handler {
 		Stateless:    true,
 		JSONResponse: true,
 		Logger:       t.log,
+		// One JSON-RPC message; tool arguments are small (a query of at most 1000 bytes and
+		// short filters). Larger bodies get 413 before they are read into memory.
+		MaxRequestBodyBytes: maxRequestBody,
 	})
 	bearer := auth.RequireBearerToken(t.verify, &auth.RequireBearerTokenOptions{
 		// GitLab PATs and OAuth tokens are opaque: the expiry is GitLab's to enforce, and it
