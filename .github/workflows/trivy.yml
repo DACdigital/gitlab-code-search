@@ -1,0 +1,47 @@
+# Trivy scan of the repository: known vulnerabilities in the locked dependencies (go.mod/go.sum,
+# web/package-lock.json) and misconfigurations in the Dockerfiles, the Helm chart and the compose
+# file. Runs on every pull request, on push to main and weekly (new advisories for unchanged code).
+# Findings go to Security -> Code scanning (SARIF, category trivy-repo); the job does not fail on
+# them. The deliberately bad harness fixtures in scripts/checks/fixtures are skipped.
+# Published images are scanned by trivy-images.yml.
+name: Trivy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "57 4 * * 1"   # Mondays 04:57 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trivy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned by commit: trivy-action release tags were rewritten in a 2026 supply-chain attack.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: CRITICAL,HIGH,MEDIUM
+          limit-severities-for-sarif: true
+          skip-dirs: .cache,scripts/checks/fixtures
+          format: sarif
+          output: trivy-repo.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-repo.sarif
+          category: trivy-repo

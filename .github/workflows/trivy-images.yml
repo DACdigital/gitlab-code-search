@@ -1,0 +1,49 @@
+# Weekly Trivy scan of the seven published images, ghcr.io/dacdigital/gitlab-code-search/<service>:latest
+# (the latest release), for fixable CRITICAL and HIGH vulnerabilities in the OS packages and the
+# binaries. A separate scheduled workflow instead of a release step: the release stays fast, and an
+# image that does not change still gets checked against new advisories. Findings go to
+# Security -> Code scanning, one SARIF category per image (trivy-image-<service>).
+name: Trivy images
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trivy-images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_PREFIX: ghcr.io/dacdigital/gitlab-code-search
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [proxy, landing, web, zoekt-webserver, indexer, api, mcp]
+    steps:
+      - uses: actions/checkout@v7   # code scanning links findings to the repository files
+      # Pinned by commit: trivy-action release tags were rewritten in a 2026 supply-chain attack.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:latest
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-image.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image-${{ matrix.service }}
