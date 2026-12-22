@@ -50,7 +50,11 @@ func fakeGitLab(t *testing.T, n int, failAfter int) *httptest.Server {
 			after, _ := strconv.Atoi(r.URL.Query().Get("id_after"))
 			var out []Project
 			for id := after + 1; id <= n && len(out) < 2; id++ {
-				out = append(out, Project{ID: id, PathWithNamespace: fmt.Sprintf("g/p%d", id)})
+				p := Project{ID: id, PathWithNamespace: fmt.Sprintf("g/p%d", id)}
+				if r.URL.Query().Get("statistics") == "true" {
+					p.Statistics = &ProjectStatistics{RepositorySize: int64(id) << 20}
+				}
+				out = append(out, p)
 			}
 			if len(out) > 0 && out[len(out)-1].ID < n {
 				w.Header().Set("Link", fmt.Sprintf(`<http://external.invalid/api/v4/projects?id_after=%d&order_by=id&pagination=keyset&per_page=2&sort=asc>; rel="next"`, out[len(out)-1].ID))
@@ -84,6 +88,12 @@ func TestListAllProjectsPaginates(t *testing.T) {
 	}
 	if len(ps) != 5 || ps[0].ID != 1 || ps[4].ID != 5 {
 		t.Fatalf("got %d projects: %+v", len(ps), ps)
+	}
+	// statistics=true on every page, although the fake's Link header drops it.
+	for _, p := range ps {
+		if p.Statistics == nil || p.Statistics.RepositorySize != int64(p.ID)<<20 {
+			t.Fatalf("project %d: statistics %+v", p.ID, p.Statistics)
+		}
 	}
 }
 

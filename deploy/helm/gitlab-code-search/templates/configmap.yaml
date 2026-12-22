@@ -22,6 +22,7 @@ data:
   INDEXER_RESYNC_INTERVAL: {{ .Values.indexer.resyncInterval | quote }}
   INDEXER_CONCURRENCY: {{ .Values.indexer.concurrency | toString | quote }}
   INDEXER_MAX_FILE_SIZE: {{ .Values.indexer.maxFileSize | int64 | toString | quote }}
+  INDEXER_MAX_REPO_SIZE: {{ .Values.indexer.maxRepoSize | int64 | toString | quote }}
 {{- if .Values.proxy.enabled }}
 {{- $p := include "gcs.fullname" . }}
 ---

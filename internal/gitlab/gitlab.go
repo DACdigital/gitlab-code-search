@@ -82,6 +82,16 @@ type Project struct {
 	RepositoryAccessLevel string    `json:"repository_access_level"`
 	MarkedForDeletionOn   *string   `json:"marked_for_deletion_on"`
 	LastActivityAt        time.Time `json:"last_activity_at"`
+	// Statistics is only filled by ListAllProjects and GetProjectWithStatistics, and only when
+	// the token may see statistics (Reporter or higher, or admin); nil otherwise.
+	Statistics *ProjectStatistics `json:"statistics,omitempty"`
+}
+
+// ProjectStatistics is the subset of a project's statistics the indexer uses.
+type ProjectStatistics struct {
+	// RepositorySize is the size of the Git repository in bytes, as GitLab last computed it
+	// (updated asynchronously after pushes).
+	RepositorySize int64 `json:"repository_size"`
 }
 
 // User is the subset of GET /user the product uses.
@@ -128,12 +138,12 @@ func (c *Client) HasAdminAccess(ctx context.Context) (bool, error) {
 	}
 }
 
-// ListAllProjects returns every project the token can see, using keyset pagination ordered by
-// id. For an admin token that is every project on the instance, of every visibility, including
-// archived ones and ones marked for deletion (callers decide what to do with those).
-// It returns an error, and no partial list, if any page fails.
+// ListAllProjects returns every project the token can see, with statistics, using keyset
+// pagination ordered by id. For an admin token that is every project on the instance, of every
+// visibility, including archived ones and ones marked for deletion (callers decide what to do
+// with those). It returns an error, and no partial list, if any page fails.
 func (c *Client) ListAllProjects(ctx context.Context) ([]Project, error) {
-	return c.ListProjects(ctx, nil)
+	return c.ListProjects(ctx, url.Values{"statistics": {"true"}})
 }
 
 // ListProjects returns every project of GET /projects with the extra filters in filter
@@ -171,6 +181,12 @@ func (c *Client) ListProjects(ctx context.Context, filter url.Values) ([]Project
 			return nil, fmt.Errorf("list projects: bad Link header: %w", err)
 		}
 		q = nu.Query()
+		// GitLab's Link keeps the request's parameters; keep the filters even if one did not.
+		for k, v := range filter {
+			if !q.Has(k) {
+				q[k] = v
+			}
+		}
 	}
 }
 
@@ -189,6 +205,16 @@ func (c *Client) GetBranch(ctx context.Context, projectID int, branch string) (*
 func (c *Client) GetProject(ctx context.Context, idOrPath string) (*Project, error) {
 	var p Project
 	if _, err := c.get(ctx, "/projects/"+url.PathEscape(idOrPath), nil, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// GetProjectWithStatistics is GetProject with the project's statistics (indexer token).
+func (c *Client) GetProjectWithStatistics(ctx context.Context, idOrPath string) (*Project, error) {
+	var p Project
+	q := url.Values{"statistics": {"true"}}
+	if _, err := c.get(ctx, "/projects/"+url.PathEscape(idOrPath), q, &p); err != nil {
 		return nil, err
 	}
 	return &p, nil

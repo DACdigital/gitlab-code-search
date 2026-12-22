@@ -53,7 +53,7 @@ func (f *fakeAPI) GetBranch(_ context.Context, id int, branch string) (*gitlab.B
 	return b, nil
 }
 
-func (f *fakeAPI) GetProject(_ context.Context, idOrPath string) (*gitlab.Project, error) {
+func (f *fakeAPI) GetProjectWithStatistics(_ context.Context, idOrPath string) (*gitlab.Project, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
@@ -132,7 +132,7 @@ func newEnv(t *testing.T) *env {
 		fetch: &fakeFetcher{trees: map[string]map[string][]byte{}, shas: map[string]string{}, fetches: map[string]int{}, fail: map[string]error{}},
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	e.s = newSyncer(e.api, e.fetch, dir, base+"/", 1024, 2, log)
+	e.s = newSyncer(e.api, e.fetch, dir, base+"/", 1024, 0, 2, log)
 	return e
 }
 
@@ -416,7 +416,7 @@ func TestExclusion(t *testing.T) {
 		"repository_disabled": {ID: 1, PathWithNamespace: "g/a", DefaultBranch: "m", RepositoryAccessLevel: "disabled"},
 	}
 	for want, p := range cases {
-		if got := exclusion(p); got != want {
+		if got := exclusion(p, 0); got != want {
 			t.Errorf("exclusion(%+v) = %q, want %q", p, got, want)
 		}
 	}
@@ -537,4 +537,77 @@ func keys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestLongLineFilesNameOnly: a file with a line over maxLineBytes is indexed by name only, so a
+// search reply never carries such a line (search.MaxResponseBytes stays far away).
+func TestLongLineFilesNameOnly(t *testing.T) {
+	e := newEnv(t)
+	e.s.sizeMax = 4 << 20 // the line, not the file size, must decide
+	p := project(9, "g/min", "public")
+	e.api.projects = []gitlab.Project{p}
+	long := "MARKER_LONG " + strings.Repeat("ab ", maxLineBytes/3+10) + "\nshort line\n"
+	edge := "MARKER_EDGE" + strings.Repeat("x", maxLineBytes-len("MARKER_EDGE")) + "\n"
+	e.put(p, "1", map[string]string{"dist/app.min.js": long, "edge.txt": edge, "ok.go": "MARKER_OK\n"})
+	sum := e.resync()
+	if sum.FilesLarge != 1 || sum.FilesTotal != 3 {
+		t.Fatalf("summary: %+v", sum)
+	}
+	for q, want := range map[string]int{"MARKER_OK": 1, "MARKER_EDGE": 1, "MARKER_LONG": 0, "file:app.min.js": 1} {
+		hits, _ := e.search(q)
+		if got := len(hits["g/min"]); got != want {
+			t.Errorf("%s: %d files, want %d", q, got, want)
+		}
+	}
+	if longestLine([]byte("a\nbbb\ncc"), 100) != 3 || longestLine(nil, 1) != 0 || longestLine([]byte("\n\n"), 1) != 0 {
+		t.Error("longestLine")
+	}
+}
+
+// TestRepoSizeCap: a project whose GitLab statistics exceed INDEXER_MAX_REPO_SIZE is not cloned;
+// one whose indexed content exceeds it (statistics missing, or a small pack that expands, e.g.
+// one blob repeated in many paths) is dropped from the index. Both are reported in the summary
+// and their old shards removed. Normal projects are unaffected.
+func TestRepoSizeCap(t *testing.T) {
+	e := newEnv(t)
+	e.s.maxRepoSize = 4000
+	huge := project(1, "g/huge", "public")
+	huge.Statistics = &gitlab.ProjectStatistics{RepositorySize: 5000}
+	bomb := project(2, "g/bomb", "public") // no statistics
+	ok := project(3, "g/ok", "public")
+	ok.Statistics = &gitlab.ProjectStatistics{RepositorySize: 3000}
+	e.api.projects = []gitlab.Project{huge, bomb, ok}
+	e.put(huge, "1", map[string]string{"f": "MARKER_HUGE\n"})
+	same := strings.Repeat("MARKER_BOMB 0123456789\n", 40) // ~900 bytes per path
+	e.put(bomb, "1", map[string]string{"a": same, "b": same, "c": same})
+	e.put(ok, "1", map[string]string{"f": "MARKER_OK\n"})
+	sum := e.resync()
+	if sum.Excluded["too_large"] != 1 || sum.Indexed != 2 || len(sum.TooLarge) != 1 || sum.TooLarge[0] != "g/huge (id 1)" {
+		t.Fatalf("summary after first run: %+v", sum)
+	}
+	if e.fetch.count(base+"/g/huge.git") != 0 {
+		t.Fatal("repository over the cap was cloned")
+	}
+	// The bomb grows past the cap: its old shards go, the run is not a failure.
+	e.put(bomb, "2", map[string]string{"a": same, "b": same, "c": same, "d": same, "e": same})
+	sum = e.resync()
+	if sum.Excluded["too_large"] != 2 || sum.Failed != 0 || !sum.OK() || len(sum.TooLarge) != 2 {
+		t.Fatalf("summary after growth: %+v", sum)
+	}
+	hits, repos := e.search("MARKER_")
+	if len(hits["g/ok"]) != 1 || repos["g/bomb"] != nil || repos["g/huge"] != nil {
+		t.Fatalf("hits %v repos %v", hits, keys(repos))
+	}
+	// Same commit: not cloned again on the next run.
+	n := e.fetch.count(base + "/g/bomb.git")
+	if sum = e.resync(); sum.Excluded["too_large"] != 2 || e.fetch.count(base+"/g/bomb.git") != n {
+		t.Fatalf("too-large commit cloned again: %+v", sum)
+	}
+	// The hook path applies the same caps.
+	if out, why, err := e.s.SyncOne(context.Background(), 1); err != nil || why != "too_large" || out != outUnchanged {
+		t.Fatalf("SyncOne(huge) = %s %q %v", out, why, err)
+	}
+	if out, _, err := e.s.SyncOne(context.Background(), 2); err != nil || out != outTooLarge {
+		t.Fatalf("SyncOne(bomb) = %s %v", out, err)
+	}
 }

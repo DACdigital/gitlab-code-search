@@ -20,7 +20,7 @@ import (
 type gitlabAPI interface {
 	ListAllProjects(ctx context.Context) ([]gitlab.Project, error)
 	GetBranch(ctx context.Context, projectID int, branch string) (*gitlab.Branch, error)
-	GetProject(ctx context.Context, idOrPath string) (*gitlab.Project, error)
+	GetProjectWithStatistics(ctx context.Context, idOrPath string) (*gitlab.Project, error)
 }
 
 // Outcome of syncing one project.
@@ -32,10 +32,17 @@ const (
 	outEmpty     outcome = "empty"     // no commits on the default branch; shards removed
 	outFailed    outcome = "failed"    // error; old shards (if any) kept
 	outRemoved   outcome = "removed"   // project gone or excluded; shards deleted (SyncOne only)
+	// outTooLarge: the content to index exceeded INDEXER_MAX_REPO_SIZE; shards deleted.
+	outTooLarge outcome = "too_large"
 )
 
-// exclusion returns why a project is not indexed, or "" if it is.
-func exclusion(p gitlab.Project) string {
+// reasonTooLarge is the exclusion reason of repositories over INDEXER_MAX_REPO_SIZE.
+const reasonTooLarge = "too_large"
+
+// exclusion returns why a project is not indexed, or "" if it is. maxRepoSize is
+// INDEXER_MAX_REPO_SIZE; a project without statistics (token below Reporter) is not excluded
+// for size here, the content cap in buildShards still applies.
+func exclusion(p gitlab.Project, maxRepoSize int64) string {
 	switch {
 	case p.Archived:
 		return "archived"
@@ -47,6 +54,8 @@ func exclusion(p gitlab.Project) string {
 		return "no_default_branch"
 	case p.RepositoryAccessLevel == "disabled":
 		return "repository_disabled"
+	case maxRepoSize > 0 && p.Statistics != nil && p.Statistics.RepositorySize > maxRepoSize:
+		return reasonTooLarge
 	}
 	return ""
 }
@@ -67,7 +76,18 @@ type Summary struct {
 	Errors     []string       `json:"errors,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	FilesTotal int            `json:"files"`
-	FilesLarge int            `json:"files_skipped_too_large"`
+	// FilesLarge counts files indexed by name only: over INDEXER_MAX_FILE_SIZE, or with a line
+	// over maxLineBytes.
+	FilesLarge int `json:"files_skipped_too_large"`
+	// TooLarge lists (up to maxSummaryErrors) the projects skipped because they exceed
+	// INDEXER_MAX_REPO_SIZE; Excluded["too_large"] has the count.
+	TooLarge []string `json:"repos_too_large,omitempty"`
+}
+
+func (s *Summary) noteTooLarge(p gitlab.Project) {
+	if len(s.TooLarge) < maxSummaryErrors {
+		s.TooLarge = append(s.TooLarge, fmt.Sprintf("%s (id %d)", p.PathWithNamespace, p.ID))
+	}
 }
 
 // OK reports whether the run finished without any error.
@@ -82,6 +102,7 @@ type Syncer struct {
 	shardDir    string
 	cloneBase   string // GITLAB_INTERNAL_URL; clone URLs are built on it
 	sizeMax     int
+	maxRepoSize int64 // INDEXER_MAX_REPO_SIZE
 	concurrency int
 	log         *slog.Logger
 
@@ -89,6 +110,7 @@ type Syncer struct {
 	locks keyedMutex // no concurrent (re)index of the same project (shared with GIT-10's queue)
 
 	mu       sync.Mutex
+	tooLarge map[uint32]string // project ID -> SHA whose content exceeded maxRepoSize (not refetched)
 	running  bool
 	last     *Summary
 	lastOK   time.Time
@@ -97,11 +119,12 @@ type Syncer struct {
 	reqs chan resyncRequest
 }
 
-func newSyncer(api gitlabAPI, f Fetcher, shardDir, cloneBase string, sizeMax, concurrency int, log *slog.Logger) *Syncer {
+func newSyncer(api gitlabAPI, f Fetcher, shardDir, cloneBase string, sizeMax int, maxRepoSize int64, concurrency int, log *slog.Logger) *Syncer {
 	return &Syncer{
 		api: api, fetch: f, shardDir: shardDir, cloneBase: strings.TrimRight(cloneBase, "/"),
-		sizeMax: sizeMax, concurrency: max(concurrency, 1), log: log,
+		sizeMax: sizeMax, maxRepoSize: maxRepoSize, concurrency: max(concurrency, 1), log: log,
 		counters: map[string]int64{},
+		tooLarge: map[uint32]string{},
 		reqs:     make(chan resyncRequest, 64),
 	}
 }
@@ -149,8 +172,11 @@ func (s *Syncer) resync(ctx context.Context, sum *Summary) {
 		if p.ID <= 0 || p.PathWithNamespace == "" {
 			continue
 		}
-		if why := exclusion(p); why != "" {
+		if why := exclusion(p, s.maxRepoSize); why != "" {
 			sum.Excluded[why]++
+			if why == reasonTooLarge {
+				sum.noteTooLarge(p)
+			}
 			continue
 		}
 		want[uint32(p.ID)] = true
@@ -198,6 +224,9 @@ func (s *Syncer) resync(ctx context.Context, sum *Summary) {
 			sum.Unchanged++
 		case outEmpty:
 			sum.Empty++
+		case outTooLarge:
+			sum.Excluded[reasonTooLarge]++
+			sum.noteTooLarge(r.p)
 		case outFailed:
 			sum.Failed++
 			if len(sum.Errors) < maxSummaryErrors {
@@ -255,6 +284,9 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 	if err != nil {
 		return outFailed, 0, 0, err
 	}
+	if s.tooLargeAt(p.ID) == br.Commit.ID {
+		return outTooLarge, 0, 0, s.removeAll(old) // same commit as last time: do not clone it again
+	}
 	repo := repoDescription(p, br.Commit.ID)
 	opts := buildOptions(s.shardDir, repo, s.sizeMax)
 	if state, _ := opts.IndexState(); state == index.IndexStateEqual {
@@ -276,7 +308,13 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 		repo = repoDescription(p, snap.SHA)
 	}
 	start := time.Now()
-	files, large, err = buildShards(ctx, s.shardDir, repo, snap, s.sizeMax)
+	files, large, err = buildShards(ctx, s.shardDir, repo, snap, s.sizeMax, s.maxRepoSize)
+	if errors.Is(err, errRepoTooLarge) {
+		s.log.Warn("repository skipped: over INDEXER_MAX_REPO_SIZE", "project_id", p.ID,
+			"path", p.PathWithNamespace, "max_bytes", s.maxRepoSize)
+		s.setTooLarge(p.ID, snap.SHA)
+		return outTooLarge, files, large, s.removeAll(old)
+	}
 	if err != nil {
 		return outFailed, files, large, fmt.Errorf("build shards: %w", err)
 	}
@@ -291,7 +329,7 @@ func (s *Syncer) syncProjectLocked(ctx context.Context, p gitlab.Project, old []
 // shards removed; changed metadata (visibility, default branch) or a new SHA trigger a reindex.
 // Idempotent: a second call without changes in GitLab returns outUnchanged without a fetch.
 func (s *Syncer) SyncOne(ctx context.Context, id int) (outcome, string, error) {
-	p, err := s.api.GetProject(ctx, strconv.Itoa(id))
+	p, err := s.api.GetProjectWithStatistics(ctx, strconv.Itoa(id))
 	if err != nil && !errors.Is(err, gitlab.ErrNotFound) {
 		return outFailed, "", err
 	}
@@ -303,10 +341,10 @@ func (s *Syncer) SyncOne(ctx context.Context, id int) (outcome, string, error) {
 	if serr != nil {
 		return outFailed, "", fmt.Errorf("scan shards: %w", serr)
 	}
-	if err != nil || exclusion(*p) != "" {
+	if err != nil || exclusion(*p, s.maxRepoSize) != "" {
 		why := "gone"
 		if err == nil {
-			why = exclusion(*p)
+			why = exclusion(*p, s.maxRepoSize)
 		}
 		if rerr := s.removeAll(old); rerr != nil {
 			return outFailed, why, fmt.Errorf("remove shards: %w", rerr)
@@ -348,6 +386,18 @@ func (s *Syncer) removeAll(old []shardInfo) error {
 		errs = append(errs, removeShard(sh.Path))
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Syncer) tooLargeAt(id int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tooLarge[uint32(id)]
+}
+
+func (s *Syncer) setTooLarge(id int, sha string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tooLarge[uint32(id)] = sha
 }
 
 func (s *Syncer) setRunning(v bool) {

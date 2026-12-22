@@ -81,23 +81,30 @@ func TestRegisterHookCLI(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("GITLAB_INTERNAL_URL", srv.URL)
 	t.Setenv("PUBLIC_URL", "http://search.example/")
-	t.Setenv("GITLAB_HOOK_SECRET", "hooksecret")
+	t.Setenv("GITLAB_HOOK_SECRET", "hook-value-for-tests")
 	run := func(stdin string, args ...string) (int, string, string) {
 		var out, errb bytes.Buffer
 		code := registerHookCLI(args, strings.NewReader(stdin), &out, &errb)
 		return code, out.String(), errb.String()
 	}
 
+	// A short secret is refused before GitLab is called.
+	t.Setenv("GITLAB_HOOK_SECRET", "short")
+	if code, _, errOut := run("admintok\n"); code != 2 || !strings.Contains(errOut, "at least 16 characters") || len(f.hooks) != 0 {
+		t.Fatalf("short secret: %d %q", code, errOut)
+	}
+	t.Setenv("GITLAB_HOOK_SECRET", "hook-value-for-tests")
+
 	code, out, errOut := run("admintok\n")
 	if code != 0 || !strings.Contains(out, "system hook 1 -> http://search.example/hooks/gitlab (push=true tag_push=true repository_update=true ssl_verify=false)") {
 		t.Fatalf("create: %d %q %q", code, out, errOut)
 	}
-	if f.tokens[1] != "hooksecret" {
+	if f.tokens[1] != "hook-value-for-tests" {
 		t.Fatal("secret not sent as hook token")
 	}
 	// Idempotent: second run updates the same hook (rotating the secret).
-	t.Setenv("GITLAB_HOOK_SECRET", "rotated")
-	if code, out, _ = run("admintok"); code != 0 || !strings.HasPrefix(out, "system hook 1 ") || len(f.hooks["/hooks"]) != 1 || f.tokens[1] != "rotated" {
+	t.Setenv("GITLAB_HOOK_SECRET", "rotated-hook-value")
+	if code, out, _ = run("admintok"); code != 0 || !strings.HasPrefix(out, "system hook 1 ") || len(f.hooks["/hooks"]) != 1 || f.tokens[1] != "rotated-hook-value" {
 		t.Fatalf("update: %d %q %v", code, out, f.hooks)
 	}
 
@@ -132,5 +139,13 @@ func TestRegisterHookCLI(t *testing.T) {
 	t.Setenv("GITLAB_HOOK_SECRET", "")
 	if code, _, errOut = run("admintok"); code != 2 || !strings.Contains(errOut, "GITLAB_HOOK_SECRET") {
 		t.Fatalf("no secret: %d %q", code, errOut)
+	}
+}
+
+func TestCheckHookSecret(t *testing.T) {
+	for secret, ok := range map[string]bool{"": true, "short": false, "0123456789abcde": false, "0123456789abcdef": true} {
+		if err := checkHookSecret(secret); (err == nil) != ok {
+			t.Errorf("checkHookSecret(%q) = %v", secret, err)
+		}
 	}
 }
