@@ -56,7 +56,7 @@ func NewSealer(secret []byte, purpose string) (*Sealer, error) {
 
 // Seal returns nonce || ciphertext. aad binds the value to its context (e.g. its record key).
 func (s *Sealer) Seal(plaintext, aad []byte) []byte {
-	nonce := make([]byte, s.aead.NonceSize(), s.aead.NonceSize()+len(plaintext)+s.aead.Overhead())
+	nonce := make([]byte, s.aead.NonceSize()) // Seal appends the ciphertext and grows the slice
 	if _, err := rand.Read(nonce); err != nil {
 		panic(err) // crypto/rand never fails on supported platforms
 	}

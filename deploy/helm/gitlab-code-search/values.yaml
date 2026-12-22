@@ -159,7 +159,7 @@ api:
   oauthScopes: openid profile read_api
   # -- Session lifetime (Go duration). [SESSION_TTL]
   sessionTtl: 8h
-  # -- Secure flag on the session cookie; set true when publicUrl is https. [COOKIE_SECURE]
+  # -- Secure flag on the session cookie; always on when publicUrl is https. [COOKIE_SECURE]
   cookieSecure: false
   resources:
     requests: {cpu: 50m, memory: 64Mi}

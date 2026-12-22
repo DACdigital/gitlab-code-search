@@ -31,6 +31,9 @@ func main() {
 		SessionTTL:        cfg.Duration("SESSION_TTL", 8*time.Hour),
 		CookieSecure:      cfg.Bool("COOKIE_SECURE", false),
 	}
+	// A browser on an https PUBLIC_URL must never send the session cookie over plain HTTP, so
+	// Secure is implied there; COOKIE_SECURE=true only matters for a non-https PUBLIC_URL.
+	ac.CookieSecure = ac.CookieSecure || strings.HasPrefix(strings.ToLower(ac.PublicURL), "https://")
 	cacheTTL := cfg.Duration("PERMISSION_CACHE_TTL", 60*time.Second)
 	zoektURL := cfg.String("ZOEKT_URL", "http://zoekt-webserver:6070")
 	searchTimeout := cfg.Duration("SEARCH_TIMEOUT", 10*time.Second)
