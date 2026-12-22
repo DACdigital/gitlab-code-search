@@ -34,7 +34,7 @@ spec:
           env:
             - {name: LISTEN_ADDR, value: ":8081"}
             - {name: INDEX_DIR, value: /data/index}
-            {{- include "gcs.configEnv" (list . "LOG_LEVEL" "PUBLIC_URL" "GITLAB_URL" "GITLAB_INTERNAL_URL" "INDEXER_RESYNC_INTERVAL" "INDEXER_CONCURRENCY" "INDEXER_MAX_FILE_SIZE") | nindent 12 }}
+            {{- include "gcs.configEnv" (list . "LOG_LEVEL" "PUBLIC_URL" "GITLAB_URL" "GITLAB_INTERNAL_URL" "INDEXER_RESYNC_INTERVAL" "INDEXER_CONCURRENCY" "INDEXER_MAX_FILE_SIZE" "INDEXER_MAX_REPO_SIZE") | nindent 12 }}
             {{- include "gcs.secretEnv" (list . "GITLAB_INDEXER_TOKEN" "gitlabIndexerToken" true) | nindent 12 }}
             {{- include "gcs.secretEnv" (list . "GITLAB_HOOK_SECRET" "gitlabHookSecret" true) | nindent 12 }}
           ports:

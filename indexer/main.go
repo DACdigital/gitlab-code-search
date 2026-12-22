@@ -55,11 +55,16 @@ func serve() int {
 	interval := cfg.Duration("INDEXER_RESYNC_INTERVAL", time.Hour)
 	concurrency := cfg.Int("INDEXER_CONCURRENCY", 2)
 	maxFileSize := cfg.Int("INDEXER_MAX_FILE_SIZE", 2<<20)
+	maxRepoSize := cfg.Int("INDEXER_MAX_REPO_SIZE", 2<<30)
 	indexDir := cfg.String("INDEX_DIR", "/data/index")
 	if token != "" && internalURL == "" {
 		cfg.Required("GITLAB_URL") // records the error
 	}
 	if err := cfg.Err(); err != nil {
+		log.Error("config", "err", err)
+		return 2
+	}
+	if err := checkHookSecret(hookSecret); err != nil {
 		log.Error("config", "err", err)
 		return 2
 	}
@@ -106,13 +111,13 @@ func serve() int {
 				log.Warn("GITLAB_INDEXER_TOKEN is not an admin token; only projects it can see are indexed", "user", u.Username)
 			}
 		}
-		syncer = newSyncer(gl, gitFetcher{token: token, cloneDir: cloneDir, sizeMax: maxFileSize}, shardDir, gl.BaseURL(), maxFileSize, concurrency, log)
+		syncer = newSyncer(gl, gitFetcher{token: token, cloneDir: cloneDir, sizeMax: maxFileSize}, shardDir, gl.BaseURL(), maxFileSize, int64(maxRepoSize), concurrency, log)
 		go syncer.Loop(ctx, interval)
 		hooks.q = newHookSync(syncer, concurrency, log)
 		hooks.q.Start(ctx)
 		sink = hookIndexer{q: hooks.q, s: syncer}
 		log.Info("resync enabled", "gitlab", gl.BaseURL(), "interval", interval.String(),
-			"concurrency", concurrency, "max_file_size", maxFileSize, "shards", shardDir)
+			"concurrency", concurrency, "max_file_size", maxFileSize, "max_repo_size", maxRepoSize, "shards", shardDir)
 	}
 
 	mux := http.NewServeMux()
@@ -130,6 +135,20 @@ func serve() int {
 		return 1
 	}
 	return 0
+}
+
+// minHookSecretLen is the shortest accepted GITLAB_HOOK_SECRET. The secret is the only thing
+// that authenticates /hooks/gitlab, which the proxy exposes publicly (ADR-4).
+const minHookSecretLen = 16
+
+// checkHookSecret rejects a GITLAB_HOOK_SECRET that is set but too short to resist guessing.
+// Empty is allowed: /hooks/gitlab then answers 503.
+func checkHookSecret(secret string) error {
+	if secret != "" && len(secret) < minHookSecretLen {
+		return fmt.Errorf("GITLAB_HOOK_SECRET must be at least %d characters (it is %d); generate one with `openssl rand -base64 32`",
+			minHookSecretLen, len(secret))
+	}
+	return nil
 }
 
 // resyncCLI triggers POST /admin/resync on the running service.

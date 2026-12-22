@@ -53,6 +53,10 @@ func registerHookCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, "register-hook: GITLAB_HOOK_SECRET is not set")
 		return 2
 	}
+	if err := checkHookSecret(secret); err != nil && !*del {
+		fmt.Fprintf(stderr, "register-hook: %v\n", err)
+		return 2
+	}
 	token, err := readToken(*tokenFile, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "register-hook: %v\n", err)

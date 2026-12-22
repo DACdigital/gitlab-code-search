@@ -161,7 +161,13 @@ leaves the API or MCP server.
   - It lists **all** projects with `GITLAB_INDEXER_TOKEN` (admin, `read_api` + `read_repository`,
     keyset pagination by id). If any page fails, the run stops and **nothing is deleted**.
   - Not indexed (and their shards removed): archived, marked for deletion (GitLab CE deletes with
-    a delay), empty, no default branch, `repository_access_level=disabled`.
+    a delay), empty, no default branch, `repository_access_level=disabled`, and `too_large`:
+    GitLab's `statistics.repository_size` (listed with `statistics=true`) over
+    `INDEXER_MAX_REPO_SIZE`, so the repository is never cloned, or content to index over the same
+    limit during the build (a small pack can expand, e.g. one blob in many paths), checked even
+    when statistics are missing. A too-large commit is not cloned again until the SHA changes.
+    `/status` lists them in `last.repos_too_large`; `/metrics` counts them as `excluded_too_large`.
+    Any GitLab user can create projects, so this bounds what one of them can put on the index volume.
   - For every other project it reads the default branch SHA (`GET /projects/:id/repository/branches/:b`)
     and compares SHA, metadata and build options with the shard on disk (Zoekt `IndexState`).
     Equal → skip. Otherwise → reindex.
@@ -176,8 +182,12 @@ leaves the API or MCP server.
     with ~1 GB of large binaries OOM-killed the indexer at its 2 GiB limit.
   - **Build:** Zoekt `index.Builder` (same module version as `zoekt-webserver`, enforced by
     `scripts/checks/zoekt_version.py`). Files over `INDEXER_MAX_FILE_SIZE` are not fetched and are
-    kept as name-only entries; binary files are skipped by Zoekt; symlinks and submodules are
-    skipped; no ctags. Zoekt detects each file's language (`lang:` filter).
+    kept as name-only entries, and so are files with a line over 16 KiB (minified bundles, source
+    maps): Zoekt returns matching lines whole and has no line-length option, so such lines would
+    put megabytes into a search reply per match. With the cap a reply of `SEARCH_MAX_MATCHES`
+    lines stays far below the 32 MiB the API and MCP read from Zoekt (`search.MaxResponseBytes`;
+    a larger reply is a `502`, never an out-of-memory kill). Binary files are skipped by Zoekt;
+    symlinks and submodules are skipped; no ctags. Zoekt detects each file's language (`lang:` filter).
   - **Removal:** shards whose repo ID is no longer wanted are deleted after the run; after a
     rename or transfer the shard under the old name is deleted once the new one is written.
     A failed project keeps its old shards. Unreadable shard files are deleted.
@@ -193,7 +203,8 @@ leaves the API or MCP server.
   `RawConfig` holds `project_id`, `path_with_namespace`, `visibility`, `repository_access_level`,
   `default_branch`, `web_url`, `archived` (always `0`), `shard_schema` (bumped when shard
   contents change in a way the SHA does not show, which forces one rebuild; `2` since GIT-12: every
-  document is on the default branch, so results carry the branch name and commit SHA). `URL` = `web_url`;
+  document is on the default branch, so results carry the branch name and commit SHA; `3`: files
+  with a line over 16 KiB are name-only). `URL` = `web_url`;
   `FileURLTemplate` / `CommitURLTemplate` / `LineFragmentTemplate` render
   `<web_url>/-/blob/<sha>/<path>#L<n>` and `<web_url>/-/commit/<sha>` (Zoekt fills `RepoURLs` and
   `LineFragments` in search results). **Metadata is never used for permission decisions**; those
@@ -267,10 +278,11 @@ leaves the API or MCP server.
 | `HTTP_BIND` | proxy (compose port) | `127.0.0.1` | Host address the proxy binds to |
 | `HTTP_PORT` | proxy (compose port) | `8080` | Host port of the proxy |
 | `GITLAB_INDEXER_TOKEN` | indexer | — (secret) | Admin token, `read_api` + `read_repository`; unset = resync disabled (ADR-6) |
-| `GITLAB_HOOK_SECRET` | indexer | — (secret) | Expected `X-Gitlab-Token` of system hooks and webhooks |
+| `GITLAB_HOOK_SECRET` | indexer | — (secret) | Expected `X-Gitlab-Token` of system hooks and webhooks; at least 16 characters |
 | `INDEXER_RESYNC_INTERVAL` | indexer | `1h` | Full resync period (Go duration) |
 | `INDEXER_CONCURRENCY` | indexer | `2` | Parallel clone and index jobs |
 | `INDEXER_MAX_FILE_SIZE` | indexer | `2097152` | Larger files are skipped (bytes; Zoekt default) |
+| `INDEXER_MAX_REPO_SIZE` | indexer | `2147483648` | Larger repositories (GitLab repository size or content to index, bytes) are skipped |
 | `ZOEKT_URL` | api, mcp | `http://zoekt-webserver:6070` | Zoekt webserver base URL |
 | `OAUTH_CLIENT_ID` | api | — (required) | GitLab OAuth application ID |
 | `OAUTH_CLIENT_SECRET` | api | — (secret) | GitLab OAuth application secret |
