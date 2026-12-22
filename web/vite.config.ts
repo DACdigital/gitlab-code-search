@@ -3,12 +3,31 @@
 import { defineConfig } from "vitest/config";
 import preact from "@preact/preset-vite";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Plugin } from "vite";
+import { checkHtml } from "../shared/csp.mjs";
 
 const shared = fileURLToPath(new URL("../shared", import.meta.url));
 
+// The built index.html must pass the CSP of deploy/docker/caddy/web.Caddyfile: the sha256 of every
+// inline script is in script-src, and there are no inline styles or event handlers (shared/csp.mjs).
+function cspCheck(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "gcs-csp-check",
+    apply: "build",
+    configResolved(c) { outDir = join(c.root, c.build.outDir); },
+    closeBundle() {
+      const errors = checkHtml("web", readFileSync(join(outDir, "index.html"), "utf8"));
+      if (errors.length) throw new Error(`CSP check failed:\n${errors.join("\n")}`);
+    },
+  };
+}
+
 export default defineConfig({
   base: "/app/",
-  plugins: [preact()],
+  plugins: [preact(), cspCheck()],
   resolve: { alias: { "@shared": shared } },
   server: {
     fs: { allow: [".", shared] },

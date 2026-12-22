@@ -1,13 +1,39 @@
 # Landing page image (GIT-15 build, GIT-16 image): serves landing/dist at /.
+# Only real files are served; anything else gets the branded 404 page (404.html) with status 404.
 {
 	auto_https off
 	admin off
 }
 
+(security_headers) {
+	# Security headers, with or without the proxy in front (it sets the same values, never a CSP).
+	# script-src: the sha256 of the inline script in landing/src/index.html; landing/build.mjs fails
+	# when it changes (shared/csp.mjs), and the browser checks serve the page with this header.
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-WZRJfWvsnNCPcxzZwvyhovnZGqhZaC+8gPGPRbx6wTk='; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy same-origin
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+}
+
 :8080 {
 	encode gzip
 	root * /srv
-	try_files {path} {path}/ /index.html
-	file_server
-	header -Server
+	file_server {
+		hide /srv/404.html
+	}
+	handle_errors 404 {
+		import security_headers
+		rewrite * /404.html
+		file_server
+	}
+	handle_errors {
+		import security_headers
+	}
+
+	import security_headers
 }
